@@ -77,6 +77,26 @@ test('preview products remain visible but none of their variants can be purchase
   assert.ok(product.variants.every(variant => variant.available === false));
 });
 
+test('withdrawn variants disappear from selectors without disabling other colors', async () => {
+  const options = [{ id: 'color', title: 'Цвет', values: [{ value: 'Синий' }, { value: 'Зелёный' }] }];
+  const variant = (id, value, price) => ({
+    id, manage_inventory: false, calculated_price: { calculated_amount: price },
+    options: [{ option_id: 'color', value }],
+  });
+  const merchandise = [variant('paused', 'Синий', 1000), variant('ok', 'Зелёный', 1500)];
+  const { api, state } = client([fixture({ options, variants: merchandise, metadata: { onec_paused_variants: ['paused'] } })]);
+  const product = await api.fetchMedusaProductByFrontendId('prod_admin');
+  assert.equal(product.available, true);
+  assert.equal(product.price, 1500);
+  assert.deepEqual(Array.from(product.variants, item => item.variantId), ['ok']);
+  assert.deepEqual(Array.from(product.options[0].values), ['Зелёный']);
+  state.products = [fixture({ options, variants: merchandise, metadata: { onec_paused_variants: ['paused', 'ok'] } })];
+  const soldOut = await api.fetchMedusaProductByFrontendId('prod_admin');
+  assert.equal(soldOut.available, false);
+  assert.equal(soldOut.variants.length, 0);
+  assert.equal(soldOut.options[0].values.length, 0);
+});
+
 test('sales without stock tracking use the existing priced variants without fabricating inventory', async () => {
   const { api } = client([fixture({ metadata: { storefront_preview: false, catalog_inventory_mode: 'untracked_until_1c' },
     variants: [{ id: 'variant_admin', manage_inventory: false, allow_backorder: false, inventory_quantity: 0, calculated_price: { calculated_amount: 1500 }, options: [] }],

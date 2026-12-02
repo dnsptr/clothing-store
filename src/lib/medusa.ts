@@ -367,6 +367,7 @@ function normalizeImageUrl(url: string) {
 
 function mapMedusaProduct(product: MedusaStoreProduct): Product | null {
   const metadata = isRecord(product.metadata) ? product.metadata : {};
+  const paused = new Set(getStringArray(metadata.onec_paused_variants));
   const profile = isRecord(metadata.catalog_profile) ? metadata.catalog_profile : {};
   const measurements = (Array.isArray(profile.measurements) ? profile.measurements.slice(0, 100) : []).flatMap((row) => {
     if (!isRecord(row) || typeof row.size !== "string" || typeof row.label !== "string" || typeof row.value !== "string") return [];
@@ -401,7 +402,7 @@ function mapMedusaProduct(product: MedusaStoreProduct): Product | null {
   const variants = (product.variants || []).flatMap((variant) => {
     const price = variant.calculated_price?.calculated_amount;
     if (
-      typeof variant.id !== "string" ||
+      typeof variant.id !== "string" || paused.has(variant.id) ||
       typeof price !== "number"
     ) {
       return [];
@@ -416,13 +417,16 @@ function mapMedusaProduct(product: MedusaStoreProduct): Product | null {
     }];
   });
   const options = (product.options || []).flatMap((option) => {
-    if (typeof option.title !== "string") return [];
+    const title = option.title;
+    if (typeof title !== "string") return [];
 
     return [{
-      title: option.title,
+      title,
       values: unique(
         (option.values || []).flatMap((value) =>
-          typeof value.value === "string" ? [value.value] : [],
+          typeof value.value === "string" &&
+            (!paused.size || variants.some(variant => variant.options[title] === value.value))
+            ? [value.value] : [],
         ),
       ),
     }];
@@ -431,8 +435,10 @@ function mapMedusaProduct(product: MedusaStoreProduct): Product | null {
   const images = (product.images || []).flatMap((image) =>
     typeof image.url === "string" ? [normalizeImageUrl(image.url)] : [],
   );
-  const colors = getColors(metadata.colors);
-  const price = variants[0]?.price;
+  const colors = getColors(metadata.colors).filter(color => !paused.size || variants.some(variant => variant.options.Цвет === color.name));
+  const price = variants[0]?.price ?? (paused.size ? product.variants?.find(variant =>
+    typeof variant.id === "string" && paused.has(variant.id) && typeof variant.calculated_price?.calculated_amount === "number",
+  )?.calculated_price?.calculated_amount : undefined);
   // `description` входит в набор полей товара, который Store API отдаёт по
   // умолчанию: все элементы PRODUCT_FIELDS начинаются с `*`/`+`, то есть
   // дополняют дефолтные поля, а не заменяют их. Пустой текст приравниваем к его
