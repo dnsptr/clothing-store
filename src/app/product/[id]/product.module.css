@@ -310,63 +310,6 @@
   gap: 1px;
 }
 
-.outfit {
-  width: calc(100% - 520px);
-  margin-top: 28px;
-}
-
-.outfitTitle {
-  margin-bottom: 24px;
-  font-family: var(--font-sans);
-  font-size: 18px;
-  font-weight: 400;
-  line-height: 28px;
-}
-
-.outfitGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 264px));
-  gap: 8px;
-}
-
-.outfitCard {
-  min-width: 0;
-}
-
-.outfitImageLink {
-  position: relative;
-  display: block;
-  aspect-ratio: 2 / 3;
-  overflow: hidden;
-  background: var(--bg-secondary);
-}
-
-.outfitImage {
-  object-fit: cover;
-  transition: transform 0.35s ease;
-}
-
-.outfitImageLink:hover .outfitImage {
-  transform: scale(1.025);
-}
-
-.outfitName {
-  display: block;
-  margin-top: 10px;
-  color: var(--text-primary);
-  font-size: 13px;
-  line-height: 20px;
-  letter-spacing: 0;
-}
-
-.outfitPrice {
-  margin-top: 2px;
-  color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 20px;
-  letter-spacing: 0;
-}
-
 .skeletonImage {
   aspect-ratio: 2 / 3;
   background: var(--bg-secondary);
@@ -467,20 +410,12 @@
     grid-template-columns: minmax(0, 1fr) 400px;
     gap: 40px;
   }
-
-  .outfit {
-    width: calc(100% - 440px);
-  }
 }
 
 @media (max-width: 1100px) {
   .productGrid {
     grid-template-columns: minmax(0, 1fr) 340px;
     gap: 28px;
-  }
-
-  .outfit {
-    width: calc(100% - 368px);
   }
 }
 
@@ -516,20 +451,6 @@
   .title {
     font-size: 21px;
     line-height: 28px;
-  }
-
-  .outfit {
-    width: 100%;
-    margin-top: 32px;
-  }
-
-  .outfitTitle {
-    margin-bottom: 16px;
-  }
-
-  .outfitGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
   }
 }
 .characteristics {

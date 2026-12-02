@@ -9,7 +9,7 @@ import type { Product } from "../../../data/mockData";
 import { useCatalog } from "../../../context/CatalogContext";
 import { useCart } from "../../../context/CartContext";
 import SizeGuideModal from "../../../components/SizeGuideModal";
-import { productImageSrc, withBasePath } from "../../../lib/assets";
+import { withBasePath } from "../../../lib/assets";
 import { formatPrice } from "../../../lib/format";
 import { fetchMedusaProductByFrontendId, isMedusaConfigured } from "../../../lib/medusa";
 import styles from "./product.module.css";
@@ -164,7 +164,6 @@ export default function ProductDetailClient({
 }
 
 function ProductView({ product }: { product: Product }) {
-  const { products } = useCatalog();
   const { addToCart, isCartMutating } = useCart();
   const colorValues = product.options.find((option) => option.title === "Цвет")?.values ?? [];
   const colors = colorValues.map(
@@ -190,7 +189,6 @@ function ProductView({ product }: { product: Product }) {
   const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
   const [savedPhotoIndexes, setSavedPhotoIndexes] = useState<number[]>([]);
 
-  const lookProducts = products.filter((item) => item.id !== product.id).slice(0, 2);
 
   // The selected variant matches only along the dimensions this product actually
   // has (a product may lack a size or a colour axis).
@@ -457,25 +455,6 @@ function ProductView({ product }: { product: Product }) {
           </div>
         </aside>
       </div>
-
-      <section className={styles.outfit} aria-labelledby="outfit-title">
-        <h2 className={styles.outfitTitle} id="outfit-title">
-          Весь образ на фото
-        </h2>
-        <div className={styles.outfitGrid}>
-          {lookProducts.map((item) => (
-            <article className={styles.outfitCard} key={item.id}>
-              <Link href={`/product/${item.id}`} className={styles.outfitImageLink} aria-label={item.name}>
-                <Image src={productImageSrc(item.images)} alt={item.name} fill sizes="264px" className={styles.outfitImage} />
-              </Link>
-              <Link href={`/product/${item.id}`} className={styles.outfitName}>
-                {item.name}
-              </Link>
-              <p className={styles.outfitPrice}>{formatPrice(item.price)}</p>
-            </article>
-          ))}
-        </div>
-      </section>
 
       <SizeGuideModal isOpen={isSizeGuideOpen} onClose={() => setIsSizeGuideOpen(false)} />
     </>
