@@ -1,7 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { exchangeConfig, ExchangeStore } from "../../../../lib/onec/exchange"
 import { parseOffers } from "../../../../lib/onec/preview"
-import { buildStockSnapshot, latestStockSource } from "../../../../lib/onec/stock-snapshot"
+import { buildStockSnapshot, readLatestStockFile } from "../../../../lib/onec/stock-snapshot"
 
 export async function GET(_req: MedusaRequest, res: MedusaResponse) {
   res.setHeader("Cache-Control", "no-store")
@@ -11,11 +11,7 @@ export async function GET(_req: MedusaRequest, res: MedusaResponse) {
       res.json({ state: "disabled", snapshot: null })
       return
     }
-    const store = new ExchangeStore(config)
-    const file = await store.locked(async () => {
-      const latest = latestStockSource(await store.journal(false))
-      return latest ? store.validatedFile(latest.sessionId, latest.filename) : null
-    }, 1500)
+    const file = await readLatestStockFile(new ExchangeStore(config))
     if (!file) {
       res.json({ state: "empty", snapshot: null })
       return

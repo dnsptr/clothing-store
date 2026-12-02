@@ -1,12 +1,20 @@
 import type { ExchangeStore } from "./exchange"
 import type { parseOffers } from "./preview"
 import { warehousePolicy } from "./warehouses"
+import { isWithdrawnOffer } from "./sale-restrictions"
 
 export function latestStockSource(sessions: Awaited<ReturnType<ExchangeStore["journal"]>>) {
   return sessions.flatMap(session => session.files
     .filter(file => file.status === "validated" && (file.summary?.offers ?? 0) > 0)
     .map(file => ({ sessionId: session.id, filename: file.name, receivedAt: session.updatedAt })))
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0]
+}
+
+export async function readLatestStockFile(store: ExchangeStore) {
+  return store.locked(async () => {
+    const source = latestStockSource(await store.journal(false))
+    return source ? store.validatedFile(source.sessionId, source.filename) : null
+  }, 1500)
 }
 
 export function buildStockSnapshot(data: ReturnType<typeof parseOffers>, receivedAt: string) {
@@ -23,7 +31,8 @@ export function buildStockSnapshot(data: ReturnType<typeof parseOffers>, receive
       const quantity = Number(raw.replace(",", "."))
       return Number.isFinite(quantity) && Math.abs(quantity) <= Number.MAX_SAFE_INTEGER ? quantity : null
     })
-    return { key: index, article: offer.article, name: offer.name, properties: offer.properties, quantities }
+    return { key: index, offerId: offer.id, article: offer.article, name: offer.name, properties: offer.properties, quantities,
+      ...(isWithdrawnOffer(offer) ? { withdrawn: true as const } : {}) }
   })
   return {
     generatedAt: data.generatedAt,

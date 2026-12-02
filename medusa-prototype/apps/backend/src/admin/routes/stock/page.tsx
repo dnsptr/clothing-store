@@ -1,17 +1,18 @@
 import { defineRouteConfig } from "@medusajs/admin-sdk"
 import { ArrowPath, Buildings } from "@medusajs/icons"
-import { Badge, Button, Checkbox, Container, Heading, IconButton, Input, Label, Table, Tooltip } from "@medusajs/ui"
+import { Badge, Button, Checkbox, Container, Heading, IconButton, Input, Label, Table, Tabs, Tooltip } from "@medusajs/ui"
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import type { StockSnapshot } from "../../../lib/onec/stock-snapshot"
 import { sdk } from "../../lib/sdk"
+import { StockReconciliationPanel } from "../../components/stock-reconciliation"
 
 type Response = { state: "disabled" | "empty"; snapshot: null } | { state: "ready"; snapshot: StockSnapshot }
 const PAGE_SIZE = 25
 const formatQuantity = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 20 })
 
-const Page = () => {
+const Snapshot = () => {
   const [search, setSearch] = useState("")
   const [issuesOnly, setIssuesOnly] = useState(false)
   const [page, setPage] = useState(0)
@@ -30,10 +31,9 @@ const Page = () => {
   const offset = current * PAGE_SIZE
 
   return (
-    <Container className="divide-y p-0">
+    <div className="min-w-0 divide-y">
       <header className="flex flex-wrap items-start justify-between gap-3 px-6 py-4">
         <div className="space-y-2">
-          <Heading level="h1">Остатки и резервы</Heading>
           <Badge color="grey">Снимок 1С · Только чтение</Badge>
         </div>
         <Tooltip content="Обновить снимок">
@@ -106,8 +106,22 @@ const Page = () => {
           <Button size="small" variant="secondary" disabled={offset + PAGE_SIZE >= rows.length} onClick={() => setPage(current + 1)}>Далее</Button>
         </div>
       </>}
-    </Container>
+    </div>
   )
 }
+
+const Page = () => (
+  <Container className="divide-y p-0">
+    <Heading level="h1" className="px-6 py-4">Остатки и резервы</Heading>
+    <Tabs defaultValue="snapshot">
+      <Tabs.List className="px-6 py-2">
+        <Tabs.Trigger value="snapshot">Снимок 1С</Tabs.Trigger>
+        <Tabs.Trigger value="reconciliation">Сверка с Medusa</Tabs.Trigger>
+      </Tabs.List>
+      <Tabs.Content value="snapshot"><Snapshot /></Tabs.Content>
+      <Tabs.Content value="reconciliation"><StockReconciliationPanel /></Tabs.Content>
+    </Tabs>
+  </Container>
+)
 export const config = defineRouteConfig({ label: "Остатки и резервы", icon: Buildings, rank: 60 })
 export default Page

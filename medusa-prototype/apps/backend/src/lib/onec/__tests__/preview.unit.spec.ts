@@ -1,4 +1,5 @@
 import { buildPreview, parseCatalog, parseOffers, type StoreProduct } from "../preview"
+import { stockApprovedBindings } from "../stock-approved-bindings"
 
 const envelope = (body: string, date = "2026-01-01T12:00:00") => Buffer.from(`<КоммерческаяИнформация xmlns="urn:1C.ru:commerceml_210" ВерсияСхемы="2.08" ДатаФормирования="${date}">${body}</КоммерческаяИнформация>`)
 const catalogXml = () => envelope('<Каталог><Ид>catalog-a</Ид><ИдКлассификатора>classifier-a</ИдКлассификатора><Владелец><ИНН>private-owner-data</ИНН></Владелец><Товары><Товар><Ид>product-a</Ид><Артикул>DEMO-A</Артикул><Наименование>Товар</Наименование></Товар></Товары></Каталог>')
@@ -12,6 +13,14 @@ const preview = (offers = offersXml(), products = [product()]) => buildPreview(p
 it("parses only required catalog fields, not private owner data", () => {
   expect(JSON.stringify(parseCatalog(catalogXml()))).not.toContain("private-owner-data")
   expect(parseOffers(offersXml()).offers[0].stocks[0]).toEqual({ warehouseId: "warehouse-a", quantity: "-2" })
+})
+it("recognizes an explicit full snapshot flag but does not infer a full snapshot when it is missing", () => {
+  const catalog = Buffer.from(catalogXml().toString().replace("<Каталог>", '<Каталог СодержитТолькоИзменения="false">'))
+  const offers = Buffer.from(offersXml().toString().replace("<ПакетПредложений>", "<ПакетПредложений><СодержитТолькоИзменения>Нет</СодержитТолькоИзменения>"))
+  expect(parseCatalog(catalog).isFull).toBe(true)
+  expect(parseOffers(offers).isFull).toBe(true)
+  expect(parseCatalog(catalogXml()).isFull).toBeUndefined()
+  expect(parseOffers(Buffer.from(offers.toString().replace(">Нет<", ">true<"))).isFull).toBeUndefined()
 })
 it("proposes a unique article/color/size candidate without mutating inputs or aggregating stock", () => {
   const products = [product()]
@@ -75,6 +84,19 @@ it("recognizes a bound duplicate with a separate display label and still detects
   target.variants![0].options![0].value = "белый"
   expect(preview(offersXml(), [target]).rows[0].warnings).toContain("bound_dimensions_differ")
 })
+it("only approves stored, dimension-matching bindings from the same full catalog packet", () => {
+  const parsed = parseCatalog(catalogXml())
+  parsed.products[0].article = "1916"
+  const data = parseOffers(offersXml())
+  const target = product()
+  target.metadata = { onec_product_id: "product-a", catalog_profile: { model: "1916" } }
+  expect(stockApprovedBindings(parsed, data, [target]).size).toBe(0)
+  target.variants![0].metadata = { onec_offer_id: "product-a#variant-a" }
+  expect(stockApprovedBindings(parsed, data, [target]).get("product-a#variant-a")).toBe("store-variant")
+  expect(stockApprovedBindings(parsed, parseOffers(offersXml(offerXml("product-a#variant-a", ""))), [target]).size).toBe(0)
+  expect(() => stockApprovedBindings(parsed, { ...data, generatedAt: "2026-01-02T12:00:00" }, [target])).toThrow()
+})
+
 it("does not guess prices with multiple price types or quantity tiers", () => {
   const data = parseOffers(offersXml())
   data.priceTypes.push({ id: "wholesale", name: "Other", currency: "rub" })

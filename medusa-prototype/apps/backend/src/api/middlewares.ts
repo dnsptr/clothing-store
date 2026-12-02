@@ -26,6 +26,7 @@ import { AdminCreatePaymentRefund } from "@medusajs/medusa/api/admin/payments/va
 import { requirePaidPaymentProvider, requireCheckoutDelivery, requireCapturedCart, requirePaidOrderForFulfillment } from "./store/payment-provider-guard";
 import { requireCheckoutAccess, requireInlineCartAddresses } from "./store/checkout-access-guard";
 import { requireUnchangedPaymentCart } from "./store/payment-cart-guard";
+import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSaleablePayment } from "./store/onec-sale-guard";
 
 /**
  * Штатный роут `/hooks/payment/:provider` объявляет `preserveRawBody`
@@ -62,6 +63,19 @@ export default defineMiddlewares({
       middlewares: [
         authenticate("user", ["session", "bearer"]),
         authorize([{ resource: "inventory_item", operation: PolicyOperation.read }]),
+      ],
+    },
+    {
+      matcher: "/admin/onec-exchange/reconciliation",
+      method: "GET",
+      middlewares: [
+        authenticate("user", ["session", "bearer"]),
+        authorize([
+          { resource: "product_variant", operation: PolicyOperation.read },
+          { resource: "inventory_item", operation: PolicyOperation.read },
+          { resource: "inventory_level", operation: PolicyOperation.read },
+          { resource: "stock_location", operation: PolicyOperation.read },
+        ]),
       ],
     },
     {
@@ -123,9 +137,11 @@ export default defineMiddlewares({
       method: "POST",
       middlewares: [authorize([{ resource: "stock_location", operation: PolicyOperation.update }]), validateAndTransformBody(UpdateHandoffRegistrySchema)],
     },
-    { matcher: "/store/carts", method: "POST", middlewares: [requireInlineCartAddresses] },
+    { matcher: "/store/carts", method: "POST", middlewares: [requireInlineCartAddresses, requireOnecSaleableAddition] },
     { matcher: "/store/carts/:id", method: "POST", middlewares: [requireInlineCartAddresses] },
     { matcher: "/store/carts/*", middlewares: [requireCheckoutAccess, requireUnchangedPaymentCart] },
+    { matcher: "/store/carts/:id/line-items", method: "POST", middlewares: [requireOnecSaleableAddition] },
+    { matcher: "/store/carts/:id/line-items/:line_id", method: "POST", middlewares: [requireOnecSaleableIncrease] },
     { matcher: "/store/payment-status/*", middlewares: [requireCheckoutAccess] },
     { matcher: "/store/carts/:id/complete", method: "POST", middlewares: [requireCapturedCart] },
     { matcher: "/admin/orders/:id/fulfillments", method: "POST", middlewares: [requirePaidOrderForFulfillment, withFulfillmentHandoffContext] },
@@ -152,7 +168,7 @@ export default defineMiddlewares({
     {
       matcher: "/store/payment-collections/:id/payment-sessions",
       method: "POST",
-      middlewares: [requirePaidPaymentProvider, requireCheckoutDelivery],
+      middlewares: [requirePaidPaymentProvider, requireOnecSaleablePayment, requireCheckoutDelivery],
     },
     {
       matcher: "/admin/products/:id",

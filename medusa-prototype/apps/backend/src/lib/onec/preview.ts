@@ -1,11 +1,13 @@
 import { SaxesParser } from "saxes"
 import { decodeCommerceXml, inspectCommerceXml } from "./xml"
 import { FILE_LIMIT } from "./exchange"
+import { isWithdrawnOffer } from "./sale-restrictions"
 
 type XmlNode = { name: string; attrs: Record<string, string>; text: string; children: XmlNode[] }
 const many = (node: XmlNode | undefined, name: string) => node?.children.filter(child => child.name === name) ?? []
 const one = (node: XmlNode | undefined, name: string) => many(node, name)[0]
 const text = (node: XmlNode | undefined, name: string) => one(node, name)?.text.trim() ?? ""
+const isFull = (node: XmlNode) => /^(false|0|нет)$/i.test((node.attrs.СодержитТолькоИзменения ?? text(node, "СодержитТолькоИзменения")).trim())
 export class PreviewError extends Error {}
 
 function tree(bytes: Buffer) {
@@ -36,6 +38,7 @@ export function parseCatalog(bytes: Buffer) {
   if (!catalog || !text(catalog, "Ид")) throw new PreviewError("Catalog is missing")
   return {
     catalogId: text(catalog, "Ид"), classifierId: text(catalog, "ИдКлассификатора"), generatedAt: root.attrs.ДатаФормирования ?? "",
+    ...(isFull(catalog) ? { isFull: true as const } : {}),
     products: many(one(catalog, "Товары"), "Товар").map(product => ({ id: text(product, "Ид"), article: text(product, "Артикул"), name: text(product, "Наименование") })),
   }
 }
@@ -45,6 +48,7 @@ export function parseOffers(bytes: Buffer) {
   if (!packet || !text(packet, "ИдКаталога")) throw new PreviewError("Offer catalog reference is missing")
   return {
     catalogId: text(packet, "ИдКаталога"), classifierId: text(packet, "ИдКлассификатора"), generatedAt: root.attrs.ДатаФормирования ?? "",
+    ...(isFull(packet) ? { isFull: true as const } : {}),
     priceTypes: many(one(packet, "ТипыЦен"), "ТипЦены").map(node => ({ id: text(node, "Ид"), name: text(node, "Наименование"), currency: text(node, "Валюта") })),
     warehouses: many(one(packet, "Склады"), "Склад").map(node => ({ id: text(node, "Ид"), name: text(node, "Наименование") })),
     offers: many(one(packet, "Предложения"), "Предложение").map(offer => ({
@@ -138,6 +142,9 @@ export function buildPreview(catalog: ReturnType<typeof parseCatalog>, data: Ret
     }) : []
     if (!offer.id || extra.length || (offer.id.includes("#") && !characteristicId)) { warnings.push("invalid_offer_id") }
     else if ((offerIds.get(offer.id) || 0) > 1) { status = "ambiguous"; warnings.push("duplicate_offer_id") }
+    else if (isWithdrawnOffer(offer)) {
+      status = "ambiguous"; warnings.push("withdrawn_characteristic")
+    }
     else if (!characteristicId && !color && !size) { status = "parent"; warnings.push("parent_offer") }
     else if (!productRow) { warnings.push("product_not_in_catalog") }
     else if (!product) { status = productRow.candidates.length || productRow.target ? "ambiguous" : "missing"; warnings.push("product_not_unique") }
@@ -169,7 +176,7 @@ export function buildPreview(catalog: ReturnType<typeof parseCatalog>, data: Ret
     return {
       sourceOfferId: offer.id, sourceProductId, characteristicId: characteristicId || null, name: offer.name, color, size, status, method,
       target: variant && product ? { productId: product.id, variantId: variant.id, title: variant.title, sku: variant.sku ?? "" } : null,
-      suggestions: !variant && product ? matches.map(candidate => ({ productId: product.id, variantId: candidate.id, title: candidate.title, sku: candidate.sku ?? "" })) : [],
+      suggestions: !variant && product && !warnings.includes("withdrawn_characteristic") ? matches.map(candidate => ({ productId: product.id, variantId: candidate.id, title: candidate.title, sku: candidate.sku ?? "" })) : [],
       price: { currency: "rub", incoming: incoming === null ? null : incoming / 100, current: current === null ? null : current / 100, changed: incoming === null || current === null ? null : incoming !== current },
       reportedQuantity: offer.totalQuantity, proposedQuantity: null, stocks, warnings: unique(warnings),
     }

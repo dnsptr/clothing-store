@@ -8,6 +8,7 @@ import { ExchangeStore, exchangeConfig } from "../lib/onec/exchange"
 import { parseCatalog, parseOffers } from "../lib/onec/preview"
 import { planCatalogSync, syncDigest, type SyncProduct } from "../lib/onec/sync-plan"
 import { applyCatalogPlan } from "../lib/onec/apply-plan"
+import { pausedVariantIds } from "../lib/onec/sale-restrictions"
 
 export default async function syncOnecCatalog({ container }: ExecArgs) {
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
@@ -34,12 +35,19 @@ export default async function syncOnecCatalog({ container }: ExecArgs) {
       if (data.length < 100) break
     }
     const sources = { catalog: catalogFile.source, offers: offersFile.source }
-    const plan = planCatalogSync(parseCatalog(catalogFile.bytes), parseOffers(offersFile.bytes), products, articles)
+    const plan = planCatalogSync(parseCatalog(catalogFile.bytes), parseOffers(offersFile.bytes), products, articles, {
+      restrictionsOnly: process.env.ONEC_SYNC_RESTRICTIONS_ONLY === "true",
+    })
     const approval = syncDigest({ sources, plan })
     const filename = path.join(root, `${randomUUID()}.json`)
     const report = { status: "planned", approval, sources, plan, createdAt: new Date().toISOString() }
     await fs.writeFile(filename, JSON.stringify(report, null, 2), { mode: 0o600 })
-    logger.info(`ONEC_SYNC_PLAN ${JSON.stringify({ approval, summary: plan.summary, inventoryWrites: false })}`)
+    const restrictions = plan.actions.flatMap(action => {
+      const before = new Set(pausedVariantIds(action.before.metadata))
+      const paused = pausedVariantIds(action.metadata).filter(id => !before.has(id))
+      return action.saleStatus || paused.length ? [{ article: action.article, hide: action.saleStatus === "draft", paused }] : []
+    })
+    logger.info(`ONEC_SYNC_PLAN ${JSON.stringify({ approval, summary: plan.summary, inventoryWrites: false, restrictionsOnly: plan.restrictionsOnly, restrictions })}`)
     if (process.env.ONEC_SYNC_APPLY !== "true") return
     if (process.env.ONEC_SYNC_EXPECTED_PLAN_SHA256 !== approval) throw new Error("Plan changed or was not approved; run preview again")
     const backup = path.resolve(process.env.ONEC_SYNC_BACKUP_FILE || ".")

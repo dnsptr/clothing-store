@@ -1,12 +1,57 @@
 import { planCatalogSync, SyncPlanError, type SyncProduct } from "../sync-plan"
-import type { parseCatalog, parseOffers } from "../preview"
+import { buildPreview, type parseCatalog, type parseOffers } from "../preview"
 import { applyCatalogPlan } from "../apply-plan"
+import { ONEC_WAREHOUSE_TARGETS } from "../warehouses"
 
 const catalog: ReturnType<typeof parseCatalog> = { catalogId: "catalog", classifierId: "classifier", generatedAt: "2026-11-24T01:00:00", products: [{ id: "source", article: "1916", name: "1C title" }] }
 const offer = (id: string, color = "бежевый", size = "One size") => ({ id: `source#${id}`, name: "1C title", article: "1916", totalQuantity: "100", properties: [{ name: "Цвет", value: color }, { name: "Размер", value: size }], prices: [{ typeId: "retail", amount: "5500", currency: "руб", factor: "1", unit: "шт" }], stocks: [{ warehouseId: "warehouse", quantity: "100" }] })
 const offers = (rows = [offer("a"), offer("b"), offer("m", "белый", "M")]): ReturnType<typeof parseOffers> => ({ catalogId: catalog.catalogId, classifierId: catalog.classifierId, generatedAt: catalog.generatedAt, priceTypes: [{ id: "retail", name: "Розничная цена", currency: "руб" }], warehouses: [{ id: "warehouse", name: "Мосмарт" }], offers: rows })
 const product = (): SyncProduct => ({ id: "product", title: "Keep storefront title", status: "published", weight: 350, metadata: { catalog_profile: { model: "1916", label_images: ["keep-image"] }, other: "keep" }, options: [{ id: "color", title: "Цвет", values: [{ value: "бежевый" }] }, { id: "size", title: "Размер", values: [{ value: "ONE SIZE" }] }], variants: [{ id: "existing", title: "Keep variant title", sku: "KEEP-SKU", metadata: { other: "keep-variant" }, options: [{ option_id: "color", value: "бежевый" }, { option_id: "size", value: "ONE SIZE" }], price_set: { prices: [{ amount: 3990, currency_code: "rub" }] } }] })
 const plan = (products = [product()], data = offers(), source = catalog, articles = ["1916"]) => planCatalogSync(source, data, products, articles)
+
+it("blocks the saved ID of a withdrawn offer without making a color link, even when it has stock", () => {
+  const existing = product()
+  existing.variants![0].metadata = { other: "keep-variant", onec_catalog_id: "catalog", onec_offer_id: "source#a" }
+  const withdrawn = { ...offer("a", ""), name: "Юбка (яудалить кс)" }
+  const data = offers([withdrawn, offer("b", "белый")])
+  const row = buildPreview(catalog, data, [existing]).rows[0]
+  expect(row).toMatchObject({ status: "ambiguous", warnings: ["withdrawn_characteristic"], target: null, suggestions: [] })
+  const action = plan([existing], data).actions[0]
+  expect(action.metadata.onec_paused_variants).toEqual(["existing"])
+  expect(action.saleStatus).toBeUndefined()
+  expect(action.links.map(link => link.offerId)).toEqual(["source#b"])
+  expect(action.update).toEqual([])
+  expect(action.untouchedVariantIds).toEqual(["existing"])
+
+  const unbound = plan([product()], data).actions[0]
+  expect(unbound.metadata.onec_paused_variants).toBeUndefined()
+  expect(unbound.links.map(link => link.offerId)).toEqual(["source#b"])
+
+  const restricted = planCatalogSync(catalog, data, [existing], ["1916"], { restrictionsOnly: true })
+  expect(restricted.actions[0]).toMatchObject({
+    create: [], update: [], optionUpdates: [], links: [],
+    metadata: { ...existing.metadata, onec_paused_variants: ["existing"] },
+  })
+  expect(restricted.actions[0].metadata).not.toHaveProperty("onec_last_export")
+})
+
+it("moves a colorless, unavailable product to draft only for a complete known snapshot", async () => {
+  const warehouses = ONEC_WAREHOUSE_TARGETS.map(({ sourceId, sourceName }) => ({ id: sourceId, name: sourceName }))
+  const stocks = warehouses.map(({ id }, index) => ({ warehouseId: id, quantity: index ? "0" : "-1" }))
+  const withdrawn = { ...offer("a", ""), name: "Юбка (УДАЛИТЬ)", stocks }
+  const data = { ...offers([withdrawn]), warehouses, isFull: true as const }
+  const full = { ...catalog, isFull: true as const }
+  const result = plan([product()], data, full)
+  expect(result.actions[0]).toMatchObject({ saleStatus: "draft", optionUpdates: [], create: [], update: [] })
+  const operations = { updateOption: jest.fn(), batchVariants: jest.fn(), updateProduct: jest.fn() }
+  await applyCatalogPlan(result, operations)
+  expect(operations.updateProduct).toHaveBeenCalledWith(expect.objectContaining({ id: "product", status: "draft" }))
+  expect(operations.batchVariants).not.toHaveBeenCalled()
+  expect(plan([product()], data, catalog).actions[0].saleStatus).toBeUndefined()
+  expect(plan([product()], { ...data, offers: [{ ...withdrawn, stocks: stocks.slice(1) }] }, full).actions[0].saleStatus).toBeUndefined()
+  expect(plan([product()], { ...data, offers: [{ ...withdrawn, stocks: stocks.map(stock => ({ ...stock, quantity: "1" })) }] }, full).actions[0].saleStatus).toBeUndefined()
+  expect(plan([product()], { ...data, offers: [{ ...offer("a"), stocks }] }, full).actions[0].saleStatus).toBeUndefined()
+})
 
 it("preserves existing IDs/SKUs, separates equal characteristics and never proposes stock updates", () => {
   const existing = product()
