@@ -94,14 +94,14 @@ export class ExchangeStore {
     try { return await action(); }
     finally { await lock.close(); await fs.unlink(lockPath); }
   }
-  private async sessions(): Promise<ExchangeSession[]> {
+  private async sessions(prune = true): Promise<ExchangeSession[]> {
     const names = await fs.readdir(this.config.root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; });
     const sessions: ExchangeSession[] = [];
     for (const name of names.filter((name) => /^[a-f0-9]{64}$/.test(name))) {
       const session = await this.read(name);
       if (this.now() - Date.parse(session.updatedAt) > RETENTION) {
         // Only generated digest-named directories inside the private spool.
-        await fs.rm(this.directory(name), { recursive: true, force: true });
+        if (prune) await fs.rm(this.directory(name), { recursive: true, force: true });
       } else sessions.push(session);
     }
     return sessions.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -182,7 +182,7 @@ export class ExchangeStore {
     if (bytes.length !== file.bytes || createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new ExchangeError("Exchange file integrity check failed", 409)
     return { bytes, source: { sessionId: id, filename: name, sha256: file.sha256, receivedAt: session.updatedAt } }
   }
-  async journal() {
-    return (await this.sessions()).map(({ id, createdAt, updatedAt, files, complete }) => ({ id, createdAt, updatedAt, complete, expired: this.now() - Date.parse(createdAt) > SESSION_TTL, mode: "dry_run" as const, files }));
+  async journal(prune = true) {
+    return (await this.sessions(prune)).map(({ id, createdAt, updatedAt, files, complete }) => ({ id, createdAt, updatedAt, complete, expired: this.now() - Date.parse(createdAt) > SESSION_TTL, mode: "dry_run" as const, files }));
   }
 }

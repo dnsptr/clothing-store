@@ -57,6 +57,14 @@ export default defineMiddlewares({
       middlewares: [authenticate("user", ["session", "bearer"])],
     },
     {
+      matcher: "/admin/onec-exchange/stock",
+      method: "GET",
+      middlewares: [
+        authenticate("user", ["session", "bearer"]),
+        authorize([{ resource: "inventory_item", operation: PolicyOperation.read }]),
+      ],
+    },
+    {
       matcher: "/admin/payments/:id/refund",
       method: "POST",
       middlewares: [
