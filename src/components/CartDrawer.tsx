@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import ProductPhoto from "./ProductPhoto";
 import { useCart } from "../context/CartContext";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { useOverlayDismiss } from "../hooks/useOverlayDismiss";
@@ -92,7 +92,7 @@ export default function CartDrawer() {
               >
                 {/* Product Thumbnail */}
                 <div className={styles.imageWrapper}>
-                  <Image
+                  <ProductPhoto
                     src={productImageSrc(item.product.images)}
                     alt={item.product.name}
                     fill

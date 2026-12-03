@@ -1,7 +1,7 @@
 "use client";
 
 import { PointerEvent, useRef, useState } from "react";
-import Image from "next/image";
+import ProductPhoto from "./ProductPhoto";
 import Link from "next/link";
 import { withBasePath } from "../lib/assets";
 import styles from "./ProductImageGallery.module.css";
@@ -56,7 +56,7 @@ export default function ProductImageGallery({
       }}
       onPointerMove={selectFrame}
     >
-      <Image
+      <ProductPhoto
         key={frames[activeImageIndex]}
         src={withBasePath(frames[activeImageIndex])}
         alt={alt}

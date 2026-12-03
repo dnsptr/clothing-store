@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
+import ProductPhoto from "../../components/ProductPhoto";
 import Link from "next/link";
 import { useCart } from "../../context/CartContext";
 import { useCatalog } from "../../context/CatalogContext";
@@ -145,7 +145,7 @@ export default function CartPageClient() {
                     <article className={styles.recommendCard} key={product.id}>
                       <div className={styles.recommendImageWrap}>
                         <Link href={`/product/${product.id}`} className={styles.recommendImageLink} aria-label={product.name}>
-                          <Image
+                          <ProductPhoto
                             src={productImageSrc(product.images)}
                             alt={product.name}
                             fill

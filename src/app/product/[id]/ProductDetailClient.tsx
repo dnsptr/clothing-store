@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import ProductPhoto from "../../../components/ProductPhoto";
 import Link from "next/link";
 import Breadcrumbs from "../../../components/Breadcrumbs";
 import { productBreadcrumbs } from "../../../lib/catalog-navigation";
@@ -295,7 +296,7 @@ function ProductView({ product }: { product: Product }) {
 
             return (
               <figure className={styles.imageWrapper} key={imageUrl}>
-                <Image
+                <ProductPhoto
                   src={withBasePath(imageUrl)}
                   alt={`${product.name}, ракурс ${index + 1}`}
                   fill

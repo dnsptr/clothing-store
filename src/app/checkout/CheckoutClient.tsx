@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
+import ProductPhoto from "../../components/ProductPhoto";
 import Link from "next/link";
 import { useCart } from "../../context/CartContext";
 import { useCatalog } from "../../context/CatalogContext";
@@ -878,7 +878,7 @@ export default function CheckoutClient() {
               <div key={i} className={styles.orderItem}>
                 {/* Thumbnail */}
                 <div className={styles.orderItemImage}>
-                  <Image
+                  <ProductPhoto
                     src={productImageSrc(item.product.images)}
                     alt={item.product.name}
                     fill
@@ -947,7 +947,7 @@ export default function CheckoutClient() {
                   <div key={product.id} className={styles.recommendCard}>
                     <Link href={`/product/${product.id}`}>
                       <div className={styles.recommendImage}>
-                        <Image
+                        <ProductPhoto
                           src={productImageSrc(product.images)}
                           alt={product.name}
                           fill
