@@ -1,14 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
-import Image from "next/image";
+import ProductPhoto from "./ProductPhoto";
 import Link from "next/link";
 import { STOREFRONT_OUTFITS } from "../lib/collections";
 import { withBasePath } from "../lib/assets";
 import EditorialCursor, { useEditorialCursor } from "./EditorialCursor";
 import styles from "./CollectionsSlider.module.css";
 
-export default function CollectionsSlider() {
+export default function CollectionsSlider({ covers }: { covers: Record<string, string> }) {
   const sliderRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [startX, setStartX] = useState(0);
@@ -63,8 +63,8 @@ export default function CollectionsSlider() {
             draggable={false}
             {...cursorHandlers}
           >
-            <Image
-              src={withBasePath(outfit.image)}
+            <ProductPhoto
+              src={withBasePath(covers[outfit.id] ?? outfit.image)}
               alt={outfit.title}
               fill
               sizes="(max-width: 900px) 76vw, (min-width: 1920px) 423px, (min-width: 1272px) 23vw, 280px"

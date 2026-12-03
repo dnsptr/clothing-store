@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import Image from "next/image";
+import ProductPhoto from "./ProductPhoto";
 import { withBasePath } from "../lib/assets";
 import type { ContentSlide } from "../lib/content";
 import styles from "./StoresSlider.module.css";
@@ -53,7 +53,7 @@ export default function StoresSlider({ items }: StoresSliderProps) {
       >
         {items.map((store) => (
           <article key={store.id} className={styles.card} draggable={false}>
-            <Image
+            <ProductPhoto
               src={withBasePath(store.media.url)}
               alt={store.alt || store.title}
               fill

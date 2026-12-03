@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import Image from "next/image";
+import ProductPhoto from "./ProductPhoto";
 import Link from "next/link";
 import { withBasePath } from "../lib/assets";
 import type { ContentSlide } from "../lib/content";
@@ -67,7 +67,7 @@ export default function RecommendationsSlider({ items }: RecommendationsSliderPr
             onClick={handleLinkClick}
             {...cursorHandlers}
           >
-            <Image
+            <ProductPhoto
               src={withBasePath(item.media.url)}
               alt={item.alt || item.title}
               fill

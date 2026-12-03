@@ -6,11 +6,11 @@ import PromoBanner from "@/components/PromoBanner";
 import MaterialsSlider from "@/components/MaterialsSlider";
 import StoresSlider from "@/components/StoresSlider";
 import Footer from "@/components/Footer";
-import { fetchHomeContent } from "@/lib/content";
+import { fetchHomeCollectionCovers, fetchHomeContent } from "@/lib/content";
 import styles from "./page.module.css";
 
 export default async function Home() {
-  const content = await fetchHomeContent();
+  const [content, collectionCovers] = await Promise.all([fetchHomeContent(), fetchHomeCollectionCovers()]);
   const hasHero = content.hero.length > 0;
 
   return (
@@ -24,7 +24,7 @@ export default async function Home() {
         <RecommendationsSlider items={content.shortcuts} />
 
         {/* Drag-to-scroll collections (Образы) */}
-        <CollectionsSlider />
+        <CollectionsSlider covers={collectionCovers} />
 
         {/* Fullscreen seasonal Promo Banner */}
         <PromoBanner promo={content.promo} />

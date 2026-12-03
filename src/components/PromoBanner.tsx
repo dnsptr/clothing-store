@@ -1,4 +1,4 @@
-import Image from "next/image";
+import ProductPhoto from "./ProductPhoto";
 import Link from "next/link";
 import { withBasePath } from "../lib/assets";
 import type { ContentSlide } from "../lib/content";
@@ -16,7 +16,7 @@ export default function PromoBanner({ promo }: PromoBannerProps) {
   return (
     <section className={styles.section}>
       <div className={styles.frame}>
-        <Image
+        <ProductPhoto
           src={withBasePath(promo.media.url)}
           alt={promo.alt}
           fill

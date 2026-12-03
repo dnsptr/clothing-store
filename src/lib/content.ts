@@ -1,6 +1,6 @@
 import { unstable_rethrow } from "next/navigation";
 
-import { isMedusaConfigured, medusaRequest } from "./medusa";
+import { CATALOG_REVALIDATE_SECONDS, fetchMedusaProductsByHandles, handleForFrontendId, isMedusaConfigured, medusaRequest } from "./medusa";
 
 /**
  * Editorial content of the home page, authored by the client in Medusa Admin.
@@ -47,6 +47,34 @@ export const EMPTY_HOME_CONTENT: HomeContent = {
   stores: [],
   promo: null,
 };
+
+const collectionCoverSources = [
+  { collection: "everyday-knitwear", article: "1351", frame: 0 },
+  { collection: "cardigans", article: "2015", frame: 0 },
+  { collection: "skirts", article: "1916", frame: 1 },
+];
+
+export async function fetchHomeCollectionCovers(): Promise<Record<string, string>> {
+  if (!isMedusaConfigured) return {};
+
+  try {
+    const products = await fetchMedusaProductsByHandles(
+      collectionCoverSources.map(({ article }) => handleForFrontendId(article)),
+      CATALOG_REVALIDATE_SECONDS,
+    );
+    const images = new Map(products.map((product) => [product.id, product.images]));
+
+    return Object.fromEntries(collectionCoverSources.flatMap(({ collection, article, frame }) => {
+      const gallery = images.get(article);
+      const cover = gallery?.[frame] || gallery?.[0];
+      return cover ? [[collection, cover]] : [];
+    }));
+  } catch (error) {
+    unstable_rethrow(error);
+    console.error("[home] Could not load collection covers.", error);
+    return {};
+  }
+}
 
 const slide = (
   section: ContentSlide["section"],
