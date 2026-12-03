@@ -1117,6 +1117,23 @@ export async function createMedusaPaymentCollection(cartId: string) {
   return response.payment_collection;
 }
 
+export async function assertMedusaCheckoutStock(cartId: string): Promise<void> {
+  const endpoint = `/store/carts/${encodeURIComponent(cartId)}/stock-availability`;
+  const unavailable = "Не удалось проверить наличие товаров. Попробуйте ещё раз.";
+  let response: unknown;
+  try {
+    response = await medusaRequest(endpoint);
+  } catch (error) {
+    unstable_rethrow(error);
+    throw new Error(unavailable);
+  }
+  const state = isRecord(response) ? response.state : null;
+  if (state === "insufficient_stock") {
+    throw new Error("Не все товары можно собрать в запрошенном количестве. Вернитесь в корзину и уменьшите количество.");
+  }
+  if (state !== "available" && state !== "existing_attempt") throw new Error(unavailable);
+}
+
 /**
  * Последний рубеж перед созданием заказа: без настроенного провайдера сюда
  * доходить нечему, но если UI-гейт когда-нибудь обойдут, отказ произойдёт

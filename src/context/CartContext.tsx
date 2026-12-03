@@ -6,6 +6,7 @@ import { useCatalog } from "./CatalogContext";
 import {
   addMedusaCartLineItem,
   addMedusaCartShippingMethod,
+  assertMedusaCheckoutStock,
   completeMedusaCart,
   createMedusaPaymentCollection,
   createMedusaCart,
@@ -557,6 +558,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
 
     const cartId = await getMedusaCartId();
+    await assertMedusaCheckoutStock(cartId);
 
     const metadata: Record<string, unknown> = {};
     if (details.comment.trim()) {

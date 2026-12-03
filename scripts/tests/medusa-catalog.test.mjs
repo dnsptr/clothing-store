@@ -28,14 +28,17 @@ function fixture(overrides = {}) {
 function client(products = [fixture()]) {
   const requests = [];
   const exports = {};
-  const state = { products };
+  const state = { products, cartTokens: {}, stock: { state: 'available' }, stockStatus: 200 };
   vm.runInNewContext(compiled, {
     exports, console, URL, URLSearchParams, DOMException,
     process: { env: { NODE_ENV: 'test', NEXT_PUBLIC_DATA_MODE: 'medusa',
       NEXT_PUBLIC_MEDUSA_BACKEND_URL: 'https://backend.test',
       NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: 'pk_test', NEXT_PUBLIC_MEDUSA_REGION_ID: 'reg_test' } },
     require: (name) => {
-      if (name === './cartAccess') return cartAccess;
+      if (name === './cartAccess') return {
+        ...cartAccess,
+        getCartAccessToken: cartId => state.cartTokens[cartId] ?? null,
+      };
       if (name === 'next/navigation') {
         return { unstable_rethrow() {} };
       }
@@ -50,6 +53,9 @@ function client(products = [fixture()]) {
     },
     fetch: async (url, options) => {
       requests.push({ url: new URL(url), options });
+      if (new URL(url).pathname.endsWith('/stock-availability')) {
+        return { ok: state.stockStatus === 200, status: state.stockStatus, json: async () => state.stock, text: async () => '' };
+      }
       if (new URL(url).pathname.endsWith('/shipping-methods')) {
         return { ok: true, json: async () => ({ cart: { id: 'cart_1' } }) };
       }
@@ -58,6 +64,33 @@ function client(products = [fixture()]) {
   });
   return { api: exports, requests, state };
 }
+
+test('checkout reads stock without sending a mutation and preserves an existing payment attempt', async () => {
+  const { api, requests, state } = client();
+  state.cartTokens.cart_test = 'a'.repeat(64);
+  await api.assertMedusaCheckoutStock('cart_test');
+  state.stock = { state: 'existing_attempt' };
+  await api.assertMedusaCheckoutStock('cart_test');
+  assert.equal(requests.length, 2);
+  for (const { url, options } of requests) {
+    assert.equal(url.pathname, '/store/carts/cart_test/stock-availability');
+    assert.equal(url.search, '');
+    assert.ok(!options.method || options.method === 'GET');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.headers['x-cart-access-token'], state.cartTokens.cart_test);
+  }
+});
+
+test('checkout stops on low stock and does not treat an unavailable stock check as success', async () => {
+  const { api, state } = client();
+  state.cartTokens.cart_test = 'a'.repeat(64);
+  state.stock = { state: 'insufficient_stock' };
+  await assert.rejects(api.assertMedusaCheckoutStock('cart_test'), /уменьшите количество/);
+  state.stock = { state: 'unknown' };
+  await assert.rejects(api.assertMedusaCheckoutStock('cart_test'), /Не удалось проверить наличие/);
+  state.stockStatus = 404;
+  await assert.rejects(api.assertMedusaCheckoutStock('cart_test'), /Не удалось проверить наличие/);
+});
 
 test('measurements expose only valid product data', async () => {
   const { api } = client([fixture({ metadata: { catalog_profile: { measurements: [

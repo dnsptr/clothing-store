@@ -1,4 +1,4 @@
-import { acquireOnlineHold } from "../allocation";
+import { acquireOnlineHold, inspectCheckoutStock } from "../allocation";
 import type { CheckoutHoldRow } from "../contracts";
 
 const OPEN_STATES: Readonly<Record<string, true>> = { active: true, expired: true, settling: true };
@@ -34,6 +34,30 @@ function fixture() {
 }
 
 describe("online checkout allocation", () => {
+  it("checks a multi-location cart without placing a reservation", async () => {
+    const f = fixture();
+    f.levels[0] = { ...f.levels[0], stocked_quantity: 4, reserved_quantity: 0 };
+    f.levels.push({ ...f.levels[0], location_id: "store_2", stocked_quantity: 6 });
+    f.levels.push({ ...f.levels[0], location_id: "store_3", stocked_quantity: 0 });
+    const levels = f.levels.map(level => ({ ...level }));
+    f.setQuantity(7);
+    await expect(inspectCheckoutStock(f.dependencies, "cart_1")).resolves.toBe("insufficient_stock");
+    f.setQuantity(6);
+    await expect(inspectCheckoutStock(f.dependencies, "cart_1")).resolves.toBe("available");
+    expect(f.rows).toEqual([]);
+    expect(f.levels).toEqual(levels);
+  });
+
+  it("keeps an existing payment attempt resumable and counts its hold against other carts", async () => {
+    const f = fixture();
+    const first = await acquireOnlineHold(f.dependencies, "session_1", "cart_1");
+    await expect(inspectCheckoutStock(f.dependencies, "cart_1")).resolves.toBe("existing_attempt");
+    await expect(inspectCheckoutStock(f.dependencies, "cart_2")).resolves.toBe("insufficient_stock");
+    f.rows[0] = { ...first, state: "released" };
+    await expect(inspectCheckoutStock(f.dependencies, "cart_2")).resolves.toBe("available");
+    expect(f.rows).toHaveLength(1);
+  });
+
   it("counts native reservations and other online checkouts before the bank is called", async () => {
     const f = fixture();
     await acquireOnlineHold(f.dependencies, "session_1", "cart_1");

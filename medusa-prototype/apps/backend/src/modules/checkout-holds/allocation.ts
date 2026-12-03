@@ -10,6 +10,12 @@ export interface HoldLedger {
   insertPaymentHold(input: CheckoutHoldRow): Promise<void>;
 }
 
+type AllocationDependencies = {
+  query: ReceiptQuery;
+  inventory: Pick<IInventoryService, "listInventoryLevels">;
+  ledger: Pick<HoldLedger, "listOpenCartHolds" | "heldQuantities">;
+};
+
 interface InventoryCart {
   id: string;
   sales_channel_id: string;
@@ -70,12 +76,56 @@ async function requestsForCart(query: ReceiptQuery, cartId: string) {
   return requests;
 }
 
+async function findAllocations(
+  { inventory, ledger }: AllocationDependencies,
+  requests: Awaited<ReturnType<typeof requestsForCart>>,
+  now: Date,
+): Promise<HoldAllocation[] | null> {
+  const inventoryIds = [...requests.keys()].sort();
+  if (!inventoryIds.length) return [];
+  const levels = await inventory.listInventoryLevels({ inventory_item_id: inventoryIds }, { take: null });
+  const held = await ledger.heldQuantities(inventoryIds, now);
+  const allocations: HoldAllocation[] = [];
+  for (const [inventoryId, request] of requests) {
+    let unreserved = 0;
+    let onlineHeld = 0;
+    let level: (typeof levels)[number] | undefined;
+    for (const allocation of held) {
+      if (allocation.inventory_item_id === inventoryId) onlineHeld += allocation.quantity;
+    }
+    for (const candidate of levels) {
+      if (candidate.inventory_item_id !== inventoryId || !request.locations.includes(candidate.location_id)) continue;
+      const free = Number(candidate.stocked_quantity) - Number(candidate.reserved_quantity);
+      unreserved += free;
+      if (!level) {
+        const other = held.find((allocation) => allocation.inventory_item_id === inventoryId && allocation.location_id === candidate.location_id)?.quantity ?? 0;
+        if (free - other >= request.quantity) level = candidate;
+      }
+    }
+    // Native completion may choose a different eligible shop. Count online
+    // allocations both globally and at the shop where they were held.
+    if (!level || !Number.isFinite(unreserved) || unreserved - onlineHeld < request.quantity) return null;
+    allocations.push({ inventory_item_id: inventoryId, location_id: level.location_id, quantity: request.quantity });
+  }
+  return allocations;
+}
+
+export async function inspectCheckoutStock(
+  dependencies: AllocationDependencies,
+  cartId: string,
+): Promise<"available" | "insufficient_stock" | "existing_attempt"> {
+  const now = new Date();
+  if ((await dependencies.ledger.listOpenCartHolds(cartId, now)).length) return "existing_attempt";
+  const requests = await requestsForCart(dependencies.query, cartId);
+  return await findAllocations(dependencies, requests, now) === null ? "insufficient_stock" : "available";
+}
+
 export async function acquireOnlineHold(
   dependencies: { query: ReceiptQuery; inventory: Pick<IInventoryService, "listInventoryLevels">; locking: ILockingModule; ledger: HoldLedger },
   sessionId: string,
   cartId: string,
 ) {
-  const { query, inventory, locking, ledger } = dependencies;
+  const { query, locking, ledger } = dependencies;
   const initial = await requestsForCart(query, cartId);
   const inventoryIds = Array.from(initial.keys()).sort();
   // Same plain inventory-item keys as Medusa reserveInventoryStep. The cart
@@ -103,31 +153,9 @@ export async function acquireOnlineHold(
     if ((await ledger.listOpenCartHolds(cartId, now)).length) {
       throw new MedusaError(MedusaError.Types.CONFLICT, "checkout: у корзины уже есть активная банковская попытка");
     }
-    const levels = inventoryIds.length ? await inventory.listInventoryLevels({ inventory_item_id: inventoryIds }, { take: null }) : [];
-    const held = inventoryIds.length ? await ledger.heldQuantities(inventoryIds, now) : [];
-    const allocations: HoldAllocation[] = [];
-    for (const [inventoryId, request] of requests) {
-      let unreserved = 0;
-      let onlineHeld = 0;
-      let level: (typeof levels)[number] | undefined;
-      for (const allocation of held) {
-        if (allocation.inventory_item_id === inventoryId) onlineHeld += allocation.quantity;
-      }
-      for (const candidate of levels) {
-        if (candidate.inventory_item_id !== inventoryId || !request.locations.includes(candidate.location_id)) continue;
-        const free = Number(candidate.stocked_quantity) - Number(candidate.reserved_quantity);
-        unreserved += free;
-        if (!level) {
-          const other = held.find((allocation) => allocation.inventory_item_id === inventoryId && allocation.location_id === candidate.location_id)?.quantity ?? 0;
-          if (free - other >= request.quantity) level = candidate;
-        }
-      }
-      // Native completion may choose another eligible shop. Count every
-      // outstanding online allocation globally as well as at its original shop.
-      if (!level || !Number.isFinite(unreserved) || unreserved - onlineHeld < request.quantity) {
-        throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "checkout: товар уже зарезервирован или закончился", MedusaError.Codes.INSUFFICIENT_INVENTORY);
-      }
-      allocations.push({ inventory_item_id: inventoryId, location_id: level.location_id, quantity: request.quantity });
+    const allocations = await findAllocations(dependencies, requests, now);
+    if (allocations === null) {
+      throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "checkout: товар уже зарезервирован или закончился", MedusaError.Codes.INSUFFICIENT_INVENTORY);
     }
     const expiresAt = new Date(Math.floor((now.getTime() + CHECKOUT_HOLD_MS) / 1000) * 1000);
     const row: CheckoutHoldRow = {
