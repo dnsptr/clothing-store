@@ -33,12 +33,13 @@ function isSameOrigin(request: NextRequest): boolean {
 
 export async function GET(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["session", "orders"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  if (!["session", "orders", "addresses"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
   const token = request.cookies.get(COOKIE)?.value;
   if (!token) return action === "session" ? reply({ customer: null }) : reply({ message: "Необходимо войти в личный кабинет." }, 401);
   try {
     if (action === "session") return reply({ customer: await service.customer(token) });
-    return reply(await service.orders(token, Number(request.nextUrl.searchParams.get("offset") || 0)));
+    const offset = Number(request.nextUrl.searchParams.get("offset") || 0);
+    return reply(action === "addresses" ? await service.addresses(token, offset) : await service.orders(token, offset));
   } catch (error) {
     if (error instanceof AccountError && error.status === 401) return clearCookie(action === "session" ? reply({ customer: null }) : failure(error));
     return failure(error);
@@ -47,7 +48,7 @@ export async function GET(request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["login", "register", "logout", "profile", "cart"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  if (!["login", "register", "logout", "profile", "cart", "save-address", "remove-address"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
   if (!isSameOrigin(request)) return reply({ message: "Недопустимый источник запроса." }, 403);
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return reply({ message: "Ожидается JSON." }, 415);
   try {
@@ -68,6 +69,8 @@ export async function POST(request: NextRequest, context: Context) {
       return reply(await service.cart(token, body));
     }
     if (!token) return reply({ message: "Необходимо войти в личный кабинет." }, 401);
+    if (action === "save-address") return reply(await service.saveAddress(token, body));
+    if (action === "remove-address") return reply(await service.removeAddress(token, body));
     return reply({ customer: await service.profile(token, body) });
   } catch (error) {
     return error instanceof AccountError && error.status === 401 ? clearCookie(failure(error)) : failure(error);

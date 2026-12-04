@@ -6,6 +6,7 @@ import { accountRequest, AccountError, type AccountCustomer, type AccountOrder }
 import { getStoredCartId, useCart } from "../../context/CartContext";
 import { storefrontDataMode } from "../../lib/medusa";
 import { getCartAccessToken } from "../../lib/cartAccess";
+import AddressBook from "./AddressBook";
 import styles from "./account.module.css";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Не удалось выполнить запрос. Попробуйте ещё раз.";
@@ -124,7 +125,13 @@ function Orders({ onExpired }: { onExpired: () => void }) {
     {data?.orders.length === 0 && <div className={styles.empty}><p>Пока нет заказов</p><Link href="/catalog" className={styles.catalogLink}>Перейти в каталог</Link></div>}
     {data?.orders.map(order => <details className={styles.order} key={order.id}>
       <summary><span>Заказ № {order.display_id}<small>{new Date(order.created_at).toLocaleDateString("ru-RU")}</small></span><span>{statuses[order.status] || "В обработке"}</span><span>{money(order.total, order.currency_code)}</span></summary>
-      <ul>{order.items.map(item => <li key={item.id}><span>{item.title} × {item.quantity}</span><span>{money(item.unit_price * item.quantity, order.currency_code)}</span></li>)}</ul>
+      <ul>{order.items.map(item => <li key={item.id}>
+        <span>{item.title} × {item.quantity}{item.variant_title && <small>{item.variant_title}</small>}</span>
+        <span>{money(item.total ?? item.unit_price * item.quantity, order.currency_code)}</span>
+      </li>)}
+        {order.shipping_total !== null && <li><span>{order.shipping_methods.join(", ") || "Доставка"}</span><span>{money(order.shipping_total, order.currency_code)}</span></li>}
+        {order.discount_total !== null && order.discount_total > 0 && <li><span>Скидка в заказе</span><span>{money(order.discount_total, order.currency_code)}</span></li>}
+      </ul>
     </details>)}
     {data && data.orders.length < data.count && <button type="button" className={styles.methodButton} disabled={busy} onClick={() => void loadMore()}>{busy ? "Загружаем…" : "Показать ещё"}</button>}
   </section>;
@@ -159,10 +166,11 @@ function AccountPanel({ customer, onChange, onLogout }: { customer: AccountCusto
     <div className={styles.accountBody}>
       <nav className={styles.navigation} aria-label="Разделы личного кабинета">
         <button type="button" aria-current={tab === "profile" ? "page" : undefined} onClick={() => setTab("profile")}>Личные данные</button>
+        <button type="button" aria-current={tab === "addresses" ? "page" : undefined} onClick={() => setTab("addresses")}>Адреса</button>
         <button type="button" aria-current={tab === "orders" ? "page" : undefined} onClick={() => setTab("orders")}>Мои заказы</button>
         <Link href="/favorites">Избранное</Link>
       </nav>
-      {tab === "profile" ? <Profile customer={customer} onChange={onChange} onExpired={expired} /> : <Orders onExpired={expired} />}
+      {tab === "profile" ? <Profile customer={customer} onChange={onChange} onExpired={expired} /> : tab === "addresses" ? <AddressBook onExpired={expired} /> : <Orders onExpired={expired} />}
     </div>
   </div>;
 }

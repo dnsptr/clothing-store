@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useAnalyticsPreference } from "@/components/Metrica";
+import { trackCheckoutStart } from "@/lib/metrica";
 import ProductPhoto from "../../components/ProductPhoto";
 import Link from "next/link";
 import { useCart } from "../../context/CartContext";
@@ -292,6 +294,11 @@ export default function CheckoutClient() {
   const recommendations = products.filter((p) => !cartIds.includes(p.id)).slice(0, 3);
 
   const hasCartItems = cartItems.length > 0;
+  const preference = useAnalyticsPreference();
+  const reportedCheckoutStart = useRef(false);
+  useEffect(() => {
+    if (preference === "analytics" && hasCartItems && !reportedCheckoutStart.current && trackCheckoutStart()) reportedCheckoutStart.current = true;
+  }, [hasCartItems, preference]);
   const needsShippingOptions =
     isCheckoutEnabled && hasCartItems && shippingOptions === null && !shippingOptionsFailed;
 

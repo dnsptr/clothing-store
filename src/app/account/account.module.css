@@ -182,3 +182,13 @@
   .order summary { grid-template-columns: minmax(0, 1fr) auto; }
   .order summary > span:nth-child(2) { grid-column: 1 / -1; grid-row: 2; color: var(--text-secondary); }
 }
+.address {
+  padding: 18px 0;
+  border-bottom: 1px solid #e6e3df;
+  overflow-wrap: anywhere;
+}
+
+.address h3 { font-size: 15px; margin: 0 0 6px; }
+.address p { margin: 4px 0; }
+.addressActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.order li small { display: block; margin-top: 3px; }

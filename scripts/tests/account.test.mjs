@@ -94,6 +94,58 @@ function routes(overrides={}) {
 }
 const ctx=action=>({params:Promise.resolve({action})});
 function post(action,options={}) {return new NextRequest(options.url ?? `https://shop.test/api/account/${action}`,{method:'POST',headers:{host:'shop.test',origin:'https://shop.test','content-type':'application/json',...options.headers},body:JSON.stringify(options.body??{})});}
+
+test('address list, edits and deletion use the authenticated customer resource and strip internal fields', async () => {
+  const { api, calls } = service([
+    { body: { count: 1, addresses: [{ id: 'cuaddr_1', city: 'Москва', customer_id: 'cus_1', metadata: { private: true } }] } },
+    { body: { customer } },
+    { body: { deleted: true } },
+  ]);
+  const result = await api.addresses('token', 20);
+  assert.equal(result.addresses[0].city, 'Москва');
+  assert.equal(result.addresses[0].customer_id, undefined);
+  assert.equal(result.addresses[0].metadata, undefined);
+  assert.equal(new URL(calls[0].url).searchParams.get('offset'), '20');
+  await api.saveAddress('token', { id: 'cuaddr_1', first_name: ' Ирина ', city: ' Москва ', address_1: 'Тест, 1', postal_code: '101000', customer_id: 'other', country_code: 'us' });
+  const body = JSON.parse(calls[1].options.body);
+  assert.equal(body.country_code, 'ru');
+  assert.equal(body.first_name, 'Ирина');
+  assert.equal(body.customer_id, undefined);
+  assert.equal(calls[1].options.method, 'POST');
+  assert.match(calls[1].url, /\/me\/addresses\/cuaddr_1$/);
+  await api.removeAddress('token', { id: 'cuaddr_1' });
+  assert.equal(calls[2].options.method, 'DELETE');
+  assert.ok(calls.every(call => call.options.headers.Authorization === 'Bearer token'));
+});
+
+test('incomplete addresses and malicious address IDs stop before any backend call', async () => {
+  const { api, calls } = service([]);
+  await assert.rejects(api.saveAddress('token', { id: '../me', first_name: 'Ирина', city: 'Москва', address_1: 'Тест, 1' }));
+  await assert.rejects(api.removeAddress('token', { id: '../customers' }));
+  await assert.rejects(api.saveAddress('token', { first_name: 'Ирина', city: 'Москва' }));
+  assert.equal(calls.length, 0);
+});
+
+test('address mutations reject unauthenticated and cross-origin clients', async () => {
+  const route = routes({ saveAddress: () => { throw new Error('must not save'); } });
+  assert.equal((await route.POST(post('save-address'), ctx('save-address'))).status, 401);
+  assert.equal((await route.POST(post('save-address', { headers: { origin: 'https://other.test', cookie: 'mm_customer_session=token' } }), ctx('save-address'))).status, 403);
+});
+
+test('order details expose item and shipping summaries but omit backend metadata and contact information', async () => {
+  const { api } = service([{ body: { orders: [{
+    id: 'order_1', display_id: 1, created_at: '2026-11-07T00:00:00Z', total: 1450, currency_code: 'rub',
+    shipping_address: { address_1: 'secret' }, shipping_total: 250, discount_total: 100,
+    shipping_methods: [{ name: 'Пункт выдачи', metadata: { contact: 'secret' } }],
+    items: [{ id: 'item_1', title: 'Юбка', quantity: 1, unit_price: 1300, total: 1200, variant_title: 'One Size', metadata: { secret: true } }],
+  }], count: 1 } }]);
+  const { orders: [order] } = await api.orders('token', 0);
+  assert.equal(order.shipping_methods.join(), 'Пункт выдачи');
+  assert.equal(order.shipping_total, 250);
+  assert.equal(order.items[0].total, 1200);
+  assert.equal(order.items[0].variant_title, 'One Size');
+  assert.doesNotMatch(JSON.stringify(order), /secret/);
+});
 test('cross-site and originless writes are rejected before authentication',async()=>{
   const api=routes();
   assert.equal((await api.POST(post('login',{headers:{origin:'https://attacker.test'}}),ctx('login'))).status,403);

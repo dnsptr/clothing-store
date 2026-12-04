@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { DEFAULT_SITE_CONTENT } from "../lib/siteContentDefaults";
 import { getSiteContent } from "../lib/siteContent";
+import { metricaId } from "../lib/metrica";
 import styles from "./Footer.module.css";
 
 export default function Footer() {
@@ -58,6 +59,7 @@ export default function Footer() {
               {link.label}
             </Link>
           ))}
+          {metricaId && <button type="button" className={styles.cookieSettings} onClick={() => window.dispatchEvent(new Event("mm-open-cookie-settings"))}>Настройки cookie</button>}
         </nav>
 
         <div className={styles.bottom}>

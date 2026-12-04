@@ -27,6 +27,7 @@ import {
 import { decideTbankSession } from "../lib/paymentSessionPolicy";
 import { getCartAccessToken } from "../lib/cartAccess";
 import { fetchYandexDeliveryQuote } from "../lib/yandex-delivery";
+import { trackMetricaProduct } from "../lib/metrica";
 
 export interface CartItem {
   product: Product;
@@ -427,6 +428,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       // Full reconciliation: resolves lineItemId for every local item from server state
       syncRemoteCart(cart);
+      const line = cart.items?.find((item) => item.variant_id === newItem.variantId);
+      if (line) {
+        const { product, quantity } = newItem;
+        trackMetricaProduct("add", { id: product.productId || product.id, name: product.name, category: product.category,
+          price: line.unit_price ?? product.variants.find(variant => variant.variantId === newItem.variantId)?.price ?? product.price, quantity });
+      }
       return;
     }
 

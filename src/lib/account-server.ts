@@ -1,9 +1,31 @@
 import "server-only";
-import { AccountError, type AccountCustomer, type AccountOrder } from "./account";
+import { AccountError, type AccountAddress, type AccountCustomer, type AccountOrder } from "./account";
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue => value !== null && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {};
 const text = (value: unknown) => typeof value === "string" ? value : "";
+const amount = (value: unknown) => (typeof value === "string" && value.trim() !== "" || typeof value === "number") && Number.isFinite(Number(value)) ? Number(value) : null;
+const addressLimits = { address_name: 80, first_name: 80, last_name: 80, phone: 32, postal_code: 16, city: 100, address_1: 200, address_2: 100 };
+const addressFields = Object.keys(addressLimits) as (keyof typeof addressLimits)[];
+const addressPath = "/store/customers/me/addresses";
+
+function addressInput(input: RecordValue) {
+  const fields = Object.fromEntries(addressFields.map(key => [key, text(input[key]).trim()]));
+  if (addressFields.some(key => fields[key].length > addressLimits[key]) || !fields.first_name || !fields.city || !fields.address_1) {
+    throw new AccountError("Проверьте имя получателя, город и адрес.");
+  }
+  if (fields.phone && (!/^\+?[\d\s()\-]+$/.test(fields.phone) || !/^\d{10,15}$/.test(fields.phone.replace(/\D/g, "")))) {
+    throw new AccountError("Проверьте номер телефона.");
+  }
+  if (fields.postal_code && !/^\d{6}$/.test(fields.postal_code)) throw new AccountError("Укажите почтовый индекс из шести цифр.");
+  return { ...fields, country_code: "ru" };
+}
+
+function addressId(value: unknown) {
+  const id = text(value);
+  if (!/^[a-z][a-z0-9_]{2,100}$/i.test(id)) throw new AccountError("Некорректный адрес.");
+  return id;
+}
 
 export function accountCredentials(input: RecordValue, registration = false) {
   const email = text(input.email).trim().toLowerCase();
@@ -40,12 +62,12 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
   const base = (env.MEDUSA_BACKEND_URL || env.NEXT_PUBLIC_MEDUSA_BACKEND_URL || "").replace(/\/$/, "");
   const key = env.MEDUSA_PUBLISHABLE_KEY || env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY;
 
-  async function request(endpoint: string, token?: string, body?: unknown, cartAccessToken?: string) {
+  async function request(endpoint: string, token?: string, body?: unknown, cartAccessToken?: string, method = body === undefined ? "GET" : "POST") {
     if (!base || !key || (env.DATA_MODE || env.NEXT_PUBLIC_DATA_MODE) !== "medusa") throw new AccountError("Личный кабинет временно недоступен. Попробуйте позже.", 503);
     let response: Response;
     try {
       response = await fetcher(base + endpoint, {
-        method: body === undefined ? "GET" : "POST",
+        method,
         cache: "no-store",
         headers: { "Content-Type": "application/json", "x-publishable-api-key": key, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(cartAccessToken ? { "x-cart-access-token": cartAccessToken } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -104,17 +126,48 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
 
   async function orders(token: string, offset: number) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new AccountError("Некорректная страница заказов.");
-    const query = new URLSearchParams({ limit: "20", offset: String(offset), order: "-created_at", fields: "id,display_id,status,created_at,total,currency_code,*items" });
+    const query = new URLSearchParams({ limit: "20", offset: String(offset), order: "-created_at", fields: "id,display_id,status,created_at,total,currency_code,shipping_total,discount_total,items.id,items.title,items.variant_title,items.quantity,items.unit_price,items.total,shipping_methods.name" });
     const data = await request(`/store/orders?${query}`, token);
     if (!Array.isArray(data.orders) || typeof data.count !== "number" || !Number.isSafeInteger(data.count) || data.count < 0) throw new AccountError("Не удалось загрузить заказы.", 502);
     const orders: AccountOrder[] = data.orders.map(value => {
       const row = record(value);
       if (!text(row.id) || !Number.isFinite(Number(row.total)) || !Number.isSafeInteger(Number(row.display_id)) || !Number.isFinite(Date.parse(text(row.created_at)))) throw new AccountError("Не удалось прочитать данные заказа.", 502);
       return { id: text(row.id), display_id: Number(row.display_id), created_at: text(row.created_at), status: text(row.status), total: Number(row.total), currency_code: text(row.currency_code),
-        items: (Array.isArray(row.items) ? row.items : []).map(value => { const item = record(value); return { id: text(item.id), title: text(item.title), quantity: Number(item.quantity), unit_price: Number(item.unit_price) }; }),
+        shipping_total: amount(row.shipping_total), discount_total: amount(row.discount_total),
+        shipping_methods: (Array.isArray(row.shipping_methods) ? row.shipping_methods : []).map(value => text(record(value).name)).filter(Boolean),
+        items: (Array.isArray(row.items) ? row.items : []).map(value => { const item = record(value); return { id: text(item.id), title: text(item.title), variant_title: text(item.variant_title), quantity: Number(item.quantity), unit_price: Number(item.unit_price), total: amount(item.total) }; }),
       };
     });
     return { orders, count: data.count };
+  }
+
+  async function addresses(token: string, offset: number) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new AccountError("Некорректная страница адресов.");
+    const query = new URLSearchParams({ limit: "20", offset: String(offset), order: "-created_at", fields: ["id", ...addressFields, "country_code"].join(",") });
+    const data = await request(`${addressPath}?${query}`, token);
+    if (!Array.isArray(data.addresses) || typeof data.count !== "number" || !Number.isSafeInteger(data.count) || data.count < 0) {
+      throw new AccountError("Не удалось загрузить адреса.", 502);
+    }
+    return {
+      count: data.count,
+      addresses: data.addresses.map(value => {
+        const row = record(value);
+        const id = text(row.id);
+        if (!id) throw new AccountError("Не удалось прочитать данные адреса.", 502);
+        return { id, country_code: text(row.country_code), ...Object.fromEntries(addressFields.map(key => [key, text(row[key])])) } as AccountAddress;
+      }),
+    };
+  }
+
+  async function saveAddress(token: string, input: RecordValue) {
+    const path = input.id === undefined ? addressPath : `${addressPath}/${addressId(input.id)}`;
+    await request(path, token, addressInput(input));
+    return { success: true };
+  }
+
+  async function removeAddress(token: string, input: RecordValue) {
+    await request(`${addressPath}/${addressId(input.id)}`, token, undefined, undefined, "DELETE");
+    return { success: true };
   }
 
   async function cart(token: string | undefined, input: RecordValue) {
@@ -146,5 +199,5 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return result;
   }
 
-  return { customer, login, register, profile, orders, cart };
+  return { customer, login, register, profile, orders, addresses, saveAddress, removeAddress, cart };
 }

@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useAnalyticsPreference } from "@/components/Metrica";
+import { trackMetricaProduct } from "@/lib/metrica";
 import Image from "next/image";
 import ProductPhoto from "../../../components/ProductPhoto";
 import Link from "next/link";
@@ -166,6 +168,13 @@ export default function ProductDetailClient({
 
 function ProductView({ product }: { product: Product }) {
   const { addToCart, isCartMutating } = useCart();
+  const preference = useAnalyticsPreference();
+  const viewed = useRef("");
+  const { productId, id, name, price, category } = product;
+  useEffect(() => {
+    const key = productId || id;
+    if (preference === "analytics" && viewed.current !== key && trackMetricaProduct("detail", { id: key, name, price, category })) viewed.current = key;
+  }, [productId, id, name, price, category, preference]);
   const colorValues = product.options.find((option) => option.title === "Цвет")?.values ?? [];
   const colors = colorValues.map(
     (name) => product.colors.find((color) => color.name === name) ?? { name, hex: "#808080" },

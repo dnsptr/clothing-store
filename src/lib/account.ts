@@ -13,7 +13,23 @@ export interface AccountOrder {
   status: string;
   total: number;
   currency_code: string;
-  items: { id: string; title: string; quantity: number; unit_price: number }[];
+  shipping_total: number | null;
+  discount_total: number | null;
+  shipping_methods: string[];
+  items: { id: string; title: string; variant_title: string; quantity: number; unit_price: number; total: number | null }[];
+}
+
+export interface AccountAddress {
+  id: string;
+  address_name: string;
+  first_name: string;
+  last_name: string;
+  phone: string;
+  postal_code: string;
+  city: string;
+  address_1: string;
+  address_2: string;
+  country_code: string;
 }
 
 export class AccountError extends Error {

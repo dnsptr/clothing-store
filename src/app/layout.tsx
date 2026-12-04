@@ -5,6 +5,7 @@ import { CatalogProvider } from "@/context/CatalogContext";
 import CartErrorToast from "@/components/CartErrorToast";
 import MenuDrawer from "@/components/MenuDrawer";
 import RouteScrollReset from "@/components/RouteScrollReset";
+import Metrica from "@/components/Metrica";
 import "./globals.css";
 
 const cormorant = Cormorant_Garamond({
@@ -58,6 +59,7 @@ export default function RootLayout({
             {children}
             <MenuDrawer />
             <CartErrorToast />
+            <Metrica />
           </CartProvider>
         </CatalogProvider>
       </body>

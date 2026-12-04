@@ -173,3 +173,13 @@
 
 }
 
+.cookieSettings {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
