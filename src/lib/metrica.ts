@@ -2,7 +2,7 @@ type Consent = "analytics" | "necessary";
 type CounterCommand = (id: number, command: string, ...args: unknown[]) => void;
 declare global {
   interface Window {
-    ym?: CounterCommand & { a?: IArguments[]; l?: number };
+    ym?: CounterCommand & { a?: Parameters<CounterCommand>[]; l?: number };
     mmEcommerce?: unknown[];
     [key: `disableYaCounter${number}`]: boolean | undefined;
   }
@@ -61,7 +61,7 @@ export function initMetrica(): boolean {
     syncCounterPreference();
     if (initialized) return true;
     if (!window.ym) {
-      const queue: NonNullable<Window["ym"]> = function () { (queue.a ??= []).push(arguments); };
+      const queue: NonNullable<Window["ym"]> = (...args) => { (queue.a ??= []).push(args); };
       queue.l = Date.now();
       window.ym = queue;
     }
