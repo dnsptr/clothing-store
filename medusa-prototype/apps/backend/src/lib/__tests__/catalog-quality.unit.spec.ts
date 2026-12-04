@@ -44,4 +44,16 @@ describe("catalog preparation", () => {
     expect(catalogQuality(product).noPrice).toBe(true)
     expect(catalogQuality({ variants: [product.variants[0]] }).noPrice).toBe(false)
   })
+  it("does not put missing composition or measurements among publication blockers", () => {
+    const quality = catalogQuality({ title: "Product", images: [{}], categories: [{}], variants: [{ prices: [{ currency_code: "rub", amount: 100 }] }] })
+    expect(quality.blockers).toEqual([])
+    expect(quality.warnings).toEqual(expect.arrayContaining([
+      { section: "details", label: "Состав изделия" }, { section: "measurements", label: "Обмеры не добавлены" },
+    ]))
+  })
+  it("points malformed data and preview settings at the appropriate editor tab", () => {
+    const quality = catalogQuality({ title: "Product", images: [{}], categories: [{}], variants: [{ prices: [{ currency_code: "rub", amount: 100 }], manage_inventory: false }],
+      metadata: { storefront_preview: true, catalog_profile: { registry_url: "http://example.test/", measurements: [{ size: "S", label: "Length", value: "0" }] } } })
+    expect(quality.blockers.map(issue => issue.section)).toEqual(["measurements", "details", "variants"])
+  })
 })

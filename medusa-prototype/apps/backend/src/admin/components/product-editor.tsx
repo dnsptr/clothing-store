@@ -4,20 +4,23 @@ import { ArrowUpMini, ArrowDownMini, Trash } from "@medusajs/icons"
 import { Badge, Button, Heading, Input, Label, Textarea, toast } from "@medusajs/ui"
 import { sdk } from "../lib/sdk"
 import { resolveMediaPreviewUrl } from "../lib/media"
-import { PROFILE_FIELDS, profileProblems, publicationProfileProblems, readProfile, type CatalogProfile } from "../../lib/catalog-profile"
-import { applyProfileTemplate, readMeasurements, measurementProblems, type Measurement } from "../../lib/catalog-quality"
+import { PROFILE_FIELDS, readProfile, type CatalogProfile } from "../../lib/catalog-profile"
+import { applyProfileTemplate, catalogQuality, readMeasurements, measurementProblems, type CatalogSection, type Measurement } from "../../lib/catalog-quality"
 
 interface ProductRow {
   id: string; title: string; description?: string | null; status: string; updated_at: string
   metadata?: Record<string, unknown>; thumbnail?: string | null
   images: { id: string; url: string }[]
   categories?: { id: string; name: string }[]; collection_id?: string | null
-  variants?: { id: string; title: string; sku?: string; prices?: { currency_code: string; amount: number }[] }[]
+  variants?: { id: string; title: string; sku?: string; manage_inventory?: boolean; allow_backorder?: boolean; prices?: { currency_code: string; amount: number }[] }[]
 }
 type LabelImage = { name: string; url: string }
-const tabs = ["Карточка", "Обмеры", "Варианты и цены", "Фотографии", "Каталог", "Метрики"]
+const sectionLabels: Record<CatalogSection, string> = {
+  details: "Карточка", measurements: "Обмеры", variants: "Варианты и цены", photos: "Фотографии", catalog: "Каталог",
+}
+const tabs = [...Object.values(sectionLabels), "Метрики"]
 
-export const ProductEditor = ({ id }: { id: string }) => {
+export const ProductEditor = ({ id, initialSection = "details" }: { id: string; initialSection?: CatalogSection }) => {
   const [product, setProduct] = useState<ProductRow | null>(null)
   const [profile, setProfile] = useState<CatalogProfile>(readProfile(null))
   const [title, setTitle] = useState("")
@@ -29,7 +32,7 @@ export const ProductEditor = ({ id }: { id: string }) => {
   const [categoryIds, setCategoryIds] = useState<string[]>([])
   const [collectionId, setCollectionId] = useState("")
   const [storefront, setStorefront] = useState("")
-  const [tab, setTab] = useState(tabs[0])
+  const [tab, setTab] = useState(sectionLabels[initialSection])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [dirty, setDirty] = useState(false)
@@ -75,14 +78,10 @@ export const ProductEditor = ({ id }: { id: string }) => {
   const change = (key: keyof CatalogProfile, value: string | boolean) => {
     setProfile((previous) => ({ ...previous, [key]: value })); setDirty(true)
   }
-  const missing = [
-    ...measurementProblems(measurements),
-    ...(!title.trim() ? ["Наименование"] : []), ...publicationProfileProblems(profile),
-    ...(!images.length ? ["Фото товара"] : []), ...(!categoryIds.length ? ["Категория"] : []),
-    ...(!product?.variants?.length ? ["Варианты, размеры и цены"] : []),
-    ...(product?.variants?.some((variant) => !variant.prices?.some((price) => price.currency_code === "rub" && price.amount > 0)) ? ["Рублёвая цена для каждого варианта"] : []),
-  ]
-  const incompleteDetails = profileProblems(profile).filter(problem => !missing.includes(problem))
+  const { blockers, warnings } = catalogQuality({ title, images, categories: categoryIds, variants: product?.variants,
+    metadata: { storefront_preview: preview, catalog_profile: { ...profile, measurements } } })
+  const missing = blockers.map(issue => issue.label)
+  const incompleteDetails = warnings.filter(issue => issue.section === "details").map(issue => issue.label)
 
   async function save(status: "draft" | "published") {
     if (!product) return
