@@ -14,6 +14,7 @@ import {
   UpdateSlideSchema,
 } from "./admin/content/validators";
 import { catalogProfileGuard } from "./admin/catalog-profile-guard";
+import { recordStaffAction } from "./admin/staff-audit/middleware";
 import {
   ManualReviewActionSchema,
   ManualReviewListQuerySchema,
@@ -46,6 +47,8 @@ import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSa
  */
 export default defineMiddlewares({
   routes: [
+    { matcher: "/admin/*", method: ["POST", "DELETE"], middlewares: [recordStaffAction] },
+    { matcher: "/admin/staff-audit", method: "GET", middlewares: [authenticate("user", ["session", "bearer"])] },
     { matcher: "/admin/content/site", method: "GET", middlewares: [authenticate("user", ["session", "bearer"]), authorize([{ resource: "store", operation: PolicyOperation.read }])] },
     { matcher: "/admin/content/site", method: "POST", bodyParser: { sizeLimit: "2mb" }, middlewares: [authenticate("user", ["session", "bearer"]), authorize([{ resource: "store", operation: PolicyOperation.update }]), validateAndTransformBody(SiteEditorCommandSchema)] },
     {

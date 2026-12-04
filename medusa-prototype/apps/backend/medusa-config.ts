@@ -305,6 +305,7 @@ module.exports = defineConfig({
     fileModule,
     fulfillmentModule,
     contentModule,
+    { resolve: './src/modules/staff-audit' },
     ...tbankNotificationModule,
     { resolve: './src/modules/checkout-access' },
     { resolve: './src/modules/checkout-holds' },
