@@ -1,0 +1,131 @@
+import { expect, test } from "@playwright/test";
+
+test("registration verifies email with resend, change of address and a wrong-code retry", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const requested: unknown[] = [];
+  const registrations: unknown[] = [];
+  const customer = { id: "cus_1", email: "new@example.com", first_name: "Ирина", last_name: "", phone: "" };
+
+  // Exercise the real account page and browser interactions without sending email.
+  await page.route("**/api/account/*", async route => {
+    const request = route.request();
+    switch (new URL(request.url()).pathname) {
+      case "/api/account/session":
+        return route.fulfill({ json: { customer: null, emailCodeEnabled: true } });
+      case "/api/account/request-code":
+        requested.push(request.postDataJSON());
+        return route.fulfill({ json: { ok: true } });
+      case "/api/account/register": {
+        const body = request.postDataJSON();
+        registrations.push(body);
+        return body.code === "012345"
+          ? route.fulfill({ json: { customer } })
+          : route.fulfill({ status: 401, json: { message: "Неверный или просроченный код." } });
+      }
+      default:
+        return route.abort();
+    }
+  });
+
+  await page.clock.install();
+  await page.goto("/account");
+  const account = page.getByRole("main");
+  const email = account.getByLabel("Email", { exact: true });
+  const code = account.getByLabel("Код из письма");
+  const requestCode = account.getByRole("button", { name: "Получить код" });
+  const register = account.getByRole("button", { name: "Создать аккаунт", exact: true });
+
+  await account.getByRole("button", { name: "Зарегистрироваться", exact: true }).click();
+  await expect(account.getByRole("heading", { name: "Регистрация" })).toBeVisible();
+  await expect(requestCode).toBeVisible();
+  await expect(account.getByLabel("Пароль", { exact: true })).toHaveCount(0);
+  await email.fill("first@example.com");
+  await requestCode.click();
+  await expect(account.getByRole("heading", { name: "Подтвердите почту" })).toBeVisible();
+  await expect(account.getByText("first@example.com", { exact: true })).toBeVisible();
+  await expect(code).toBeFocused();
+  await expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  await expect(code).toHaveAttribute("inputmode", "numeric");
+  await expect(account.getByRole("button", { name: /можно через минуту/ })).toBeDisabled();
+  await page.clock.fastForward(60_001);
+  await account.getByRole("button", { name: "Отправить код повторно", exact: true }).click();
+  await expect(account.getByRole("button", { name: /можно через минуту/ })).toBeDisabled();
+
+  await account.getByRole("button", { name: "Изменить email" }).click();
+  await expect(email).toBeFocused();
+  await expect(email).toHaveValue("first@example.com");
+  await email.fill(customer.email);
+  await requestCode.click();
+  await expect(code).toBeFocused();
+  expect(requested).toEqual([{ email: "first@example.com" }, { email: "first@example.com" }, { email: customer.email }]);
+
+  await code.fill("abc");
+  await expect(code).toHaveValue("");
+  await code.fill("111111");
+  await expect(register).toBeEnabled();
+  await account.getByLabel("Имя", { exact: true }).fill(customer.first_name);
+  await account.getByLabel("Пароль", { exact: true }).fill("some strong password");
+  await account.getByLabel("Повторите пароль", { exact: true }).fill("some strong password");
+  await expect(account.getByRole("link", { name: "согласие на обработку персональных данных" })).toHaveAttribute("href", "/info/consent");
+  await expect(account.getByRole("link", { name: "политику обработки персональных данных" })).toHaveAttribute("href", "/info/privacy");
+  await register.click();
+  await expect(account.getByRole("checkbox")).toBeFocused();
+  expect(registrations).toEqual([]);
+  await account.getByRole("checkbox").check();
+  await register.click();
+  await expect(account.getByRole("alert")).toHaveText("Неверный или просроченный код.");
+
+  await code.fill("012345");
+  await register.click();
+  await expect(account.getByRole("heading", { name: "Личные данные" })).toBeVisible();
+  const details = { email: customer.email, first_name: customer.first_name, last_name: "", password: "some strong password", password_confirmation: "some strong password", consent: true };
+  expect(registrations).toEqual([
+    { ...details, code: "111111" },
+    { ...details, code: "012345" },
+  ]);
+});
+
+test("password is the default sign-in method and remains available from registration", async ({ page }) => {
+  const writes: { path: string; body: unknown }[] = [];
+  const customer = { id: "cus_1", email: "existing@example.com", first_name: "Ирина", last_name: "", phone: "" };
+  await page.route("**/api/account/*", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/account/session") return route.fulfill({ json: { customer: null, emailCodeEnabled: true } });
+    writes.push({ path, body: request.postDataJSON() });
+    if (path === "/api/account/login") return route.fulfill({ json: { customer } });
+    if (path === "/api/account/request-code") return route.fulfill({ json: { ok: true } });
+    return route.abort();
+  });
+
+  await page.goto("/account");
+  const account = page.getByRole("main");
+  const back = account.getByRole("button", { name: "Назад", exact: true });
+  const email = account.getByLabel("Email", { exact: true });
+  const password = account.getByLabel("Пароль", { exact: true });
+  await expect(account.getByRole("heading", { name: "Вход в личный кабинет" })).toBeVisible();
+  await expect(password).toHaveAttribute("autocomplete", "current-password");
+  await expect(account.getByRole("button", { name: "Получить код" })).toHaveCount(0);
+
+  await account.getByRole("button", { name: "Зарегистрироваться", exact: true }).click();
+  await email.fill("new@example.com");
+  await account.getByRole("button", { name: "Получить код" }).click();
+  await expect(account.getByLabel("Код из письма")).toBeVisible();
+  await back.click();
+  await expect(account.getByRole("heading", { name: "Регистрация" })).toBeVisible();
+  await expect(email).toHaveValue("new@example.com");
+  await back.click();
+  await expect(account.getByLabel("Код из письма")).toHaveCount(0);
+  await email.fill(customer.email);
+  await password.fill("existing password");
+  await account.getByRole("button", { name: "Показать пароль" }).click();
+  await expect(password).toHaveAttribute("type", "text");
+  await account.getByRole("button", { name: "Скрыть пароль" }).click();
+  await expect(password).toHaveAttribute("type", "password");
+  await account.locator("form").getByRole("button", { name: "Войти", exact: true }).click();
+  await expect(account.getByRole("heading", { name: "Личные данные" })).toBeVisible();
+  expect(writes).toEqual([
+    { path: "/api/account/request-code", body: { email: "new@example.com" } },
+    { path: "/api/account/login", body: { email: customer.email, password: "existing password" } },
+  ]);
+});

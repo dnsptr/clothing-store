@@ -16,8 +16,8 @@
 import { AbstractNotificationProviderService, MedusaError } from "@medusajs/framework/utils";
 import type { Logger } from "@medusajs/framework/types";
 import type { NotificationTypes } from "@medusajs/types";
-import nodemailer from "nodemailer";
 import type { Transporter } from "nodemailer";
+import { createSmtpTransport } from "./transport";
 
 export type EmailSmtpOptions = {
   host: string;
@@ -34,11 +34,6 @@ export type EmailSmtpOptions = {
 type InjectedDependencies = {
   logger: Logger;
 };
-
-const DEFAULT_PORT = 587;
-const DEFAULT_TIMEOUT_MS = 15_000;
-/** Порт неявного TLS: на нём соединение шифруется до приветствия сервера. */
-const IMPLICIT_TLS_PORT = 465;
 
 const REQUIRED_OPTIONS = ["host", "user", "password", "from"] as const;
 
@@ -66,29 +61,7 @@ export class EmailSmtpNotificationProviderService extends AbstractNotificationPr
     this.logger_ = container.logger;
     this.options_ = options;
 
-    const port = options.port ?? DEFAULT_PORT;
-    const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-
-    // Транспорт создаётся один раз: `createTransport` соединение не открывает,
-    // оно поднимается на каждом `sendMail`.
-    this.transporter_ = nodemailer.createTransport({
-      host: options.host,
-      port,
-      // 465 — неявный TLS, 587 — STARTTLS. Если хостинг не назвал режим явно,
-      // выводим его из порта: перепутанные значения дают не ошибку конфигурации,
-      // а зависшее соединение, которое потом ищут часами.
-      secure: options.secure ?? port === IMPLICIT_TLS_PORT,
-      // Без неявного TLS требуем STARTTLS. Иначе nodemailer молча отправит
-      // логин и пароль почтового ящика открытым текстом, если сервер не
-      // предложит шифрование.
-      requireTLS: !(options.secure ?? port === IMPLICIT_TLS_PORT),
-      auth: { user: options.user, pass: options.password },
-      // Таймауты обязательны: без них зависший SMTP держит воркер событий, и
-      // очередь уведомлений встаёт целиком.
-      connectionTimeout: timeout,
-      greetingTimeout: timeout,
-      socketTimeout: timeout,
-    });
+    this.transporter_ = createSmtpTransport(options);
   }
 
   async send(

@@ -15,7 +15,7 @@ const customer={id:'cus_1',email:'person@example.com',first_name:'Ирина',me
 const signup={email:' Person@Example.com ',password:'a secure password',password_confirmation:'a secure password',first_name:'Ирина',consent:true};
 const env={NEXT_PUBLIC_DATA_MODE:'medusa',MEDUSA_BACKEND_URL:'https://api.test',MEDUSA_PUBLISHABLE_KEY:'pk_test'};
 const cartCapability = 'a'.repeat(64);
-function service(responses) {
+function service(responses, settings = env) {
   const calls=[];
   const api=server.createAccountService(async (url,options) => {
     calls.push({url,options});
@@ -23,7 +23,7 @@ function service(responses) {
     if(result instanceof Error) throw result;
     assert.ok(result,`Unexpected request ${url}`);
     return new Response(JSON.stringify(result.body),{status:result.status||200});
-  },env);
+  },settings);
   return {api,calls};
 }
 
@@ -84,12 +84,86 @@ test('backend failures do not masquerade as a successful login',async()=>{
   const {api}=service([new Error('offline')]);await assert.rejects(api.login(signup),error=>error.status===503);
 });
 
+const emailSecret = 's'.repeat(32);
+const otpEnv = {...env,ACCOUNT_EMAIL_CODE_SECRET:emailSecret};
+const otpInput = {...signup,code:'012345',last_name:' Иванова '};
+
+test('OTP bridge sends only vetted account inputs and keeps its credential off the customer request',async()=>{
+  const {api,calls}=service([{body:{ok:true}},{body:{token:'customer-jwt'}},{body:{customer}}],otpEnv);
+  assert.equal(api.emailCodeEnabled,true);
+  assert.equal((await api.requestCode({...otpInput,auth:'untrusted'},'192.0.2.3')).ok,true);
+  const verified=await api.register({...otpInput,customer_id:'untrusted',phone:'+7 999 123 45 67'},'192.0.2.3');
+  assert.equal(verified.customer.email,customer.email);
+  assert.equal(verified.customer.metadata,undefined);
+  assert.equal(verified.token,'customer-jwt');
+  assert.deepEqual(calls.map(call=>call.url),[
+    'https://api.test/store/account-email/request',
+    'https://api.test/store/account-email/verify',
+    'https://api.test/store/customers/me',
+  ]);
+  for (const {options} of calls.slice(0,2)) {
+    assert.equal(options.method,'POST');
+    assert.equal(options.cache,'no-store');
+    assert.equal(options.redirect,'error');
+    assert.equal(options.headers.Authorization,`Bearer ${emailSecret}`);
+    assert.equal(options.headers['x-account-client-ip'],'192.0.2.3');
+    assert.equal(options.headers['x-publishable-api-key'],'pk_test');
+  }
+  assert.deepEqual(JSON.parse(calls[0].options.body),{email:customer.email});
+  assert.deepEqual(JSON.parse(calls[1].options.body),{email:customer.email,code:'012345',password:signup.password,consent:true,first_name:'Ирина',last_name:'Иванова'});
+  assert.equal(calls[2].options.headers.Authorization,'Bearer customer-jwt');
+  assert.equal(calls[2].options.headers['x-account-client-ip'],undefined);
+});
+
+test('verified registration validates the code, credentials, profile and consent before spending a backend attempt',async()=>{
+  const {api,calls}=service([],otpEnv);
+  await assert.rejects(api.requestCode({email:'invalid'},'127.0.0.1'),error=>error.status===400);
+  await assert.rejects(api.register({email:otpInput.email,code:otpInput.code,consent:true},'127.0.0.1'),error=>error.status===400);
+  for(const body of [{email:'invalid'},{code:undefined},{code:123456},{code:'12345'},{code:'123456\n'},{code:'１２３４５６'},{password:'short'},{password_confirmation:'different'},{first_name:' '},{consent:'true'},{consent:false}]) {
+    await assert.rejects(api.register({...otpInput,...body},'127.0.0.1'),error=>error.status===400);
+  }
+  assert.equal(calls.length,0);
+});
+
+test('OTP rate limits and outages are not mistaken for acceptance, and code failures use a safe message',async()=>{
+  const {api,calls}=service([
+    {status:429,body:{message:'private'}},{status:503,body:{message:'private'}},
+    {status:401,body:{message:'private'}},{status:409,body:{message:'private'}},{body:{ok:false}},
+  ],otpEnv);
+  await assert.rejects(api.requestCode(otpInput,'127.0.0.1'),error=>error.status===429&&!error.message.includes('private'));
+  await assert.rejects(api.requestCode(otpInput,'127.0.0.1'),error=>error.status===503&&!error.message.includes('private'));
+  await assert.rejects(api.register(otpInput,'127.0.0.1'),error=>error.status===401&&error.message==='Неверный или просроченный код.');
+  await assert.rejects(api.register(otpInput,'127.0.0.1'),error=>error.status===409&&error.message==='Этот email уже зарегистрирован. Войдите с паролем.');
+  await assert.rejects(api.requestCode(otpInput,'127.0.0.1'),error=>error.status===503);
+  assert.equal(calls.length,5);
+});
+
+test('absent and invalid OTP bridge secrets do not contact the backend',async()=>{
+  for(const [secret,enabled,status] of [[undefined,false,404],['',false,404],['short',true,503]]) {
+    const {api,calls}=service([],{...env,ACCOUNT_EMAIL_CODE_SECRET:secret});
+    assert.equal(api.emailCodeEnabled,enabled);
+    await assert.rejects(api.requestCode(otpInput,'127.0.0.1'),error=>error.status===status);
+    assert.equal(calls.length,0);
+  }
+});
+
+test('OTP mode retains password sign-in but cannot recover a customer without email verification',async()=>{
+  const success=service([{body:{token:'password-jwt'}},{body:{customer}}],otpEnv);
+  assert.equal((await success.api.login(signup)).token,'password-jwt');
+  assert.deepEqual(success.calls.map(call=>call.url),['https://api.test/auth/customer/emailpass','https://api.test/store/customers/me']);
+  assert.deepEqual(JSON.parse(success.calls[0].options.body),{email:customer.email,password:signup.password});
+
+  const missing=service([{body:{token:'actorless-jwt'}},{status:401,body:{}}],otpEnv);
+  await assert.rejects(missing.api.login(signup),error=>error.status===401&&error.message==='Неверный email или пароль.');
+  assert.deepEqual(missing.calls.map(call=>call.url),success.calls.map(call=>call.url));
+});
+
 const {NextRequest}=require('next/server');
-function routes(overrides={}) {
+function routes(overrides={},environment={}) {
   const calls=[];
   const service={login:async()=>{calls.push('login');return {token:'private-token',customer};},customer:async()=>customer,...overrides};
   const exports={};
-  vm.runInNewContext(compile('src/app/api/account/[action]/route.node.ts'),{exports,Buffer,URL,process:{env:{NODE_ENV:'production'}},require:name=>name==='next/server'?require(name):name==='@/lib/account'?shared:{createAccountService:()=>service}});
+  vm.runInNewContext(compile('src/app/api/account/[action]/route.node.ts'),{exports,TextDecoder,URL,process:{env:{NODE_ENV:'production',...environment}},require:name=>name==='next/server'||name==='node:net'?require(name):name==='@/lib/account'?shared:{createAccountService:()=>service}});
   return {...exports,calls};
 }
 const ctx=action=>({params:Promise.resolve({action})});
@@ -170,6 +244,104 @@ test('expired sessions are cleared but backend outages keep the cookie for a ret
 test('logout removes the browser session',async()=>{
   const response=await routes().POST(post('logout'),ctx('logout'));
   assert.equal(response.status,200);assert.match(response.headers.get('set-cookie'),/Max-Age=0/);
+});
+
+test('session reports runtime OTP mode for anonymous, active, expired and unavailable sessions',async()=>{
+  const session=(cookie={})=>new NextRequest('https://shop.test/api/account/session',{headers:cookie});
+  const signedIn={cookie:'mm_customer_session=token'};
+  const response=await routes().GET(session(),ctx('session'));
+  assert.deepEqual(await response.json(),{customer:null});
+  const enabled=routes({emailCodeEnabled:true});
+  const anonymous=await enabled.GET(session(),ctx('session'));
+  assert.deepEqual(await anonymous.json(),{customer:null,emailCodeEnabled:true});
+  assert.match(anonymous.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(await (await enabled.GET(session(signedIn),ctx('session'))).json(),{customer,emailCodeEnabled:true});
+  for(const status of [401,503]) {
+    const result=await routes({emailCodeEnabled:true,customer:async()=>{throw new shared.AccountError('unavailable',status);}}).GET(session(signedIn),ctx('session'));
+    assert.equal((await result.json()).emailCodeEnabled,true);
+    assert.equal(result.status,status===401?200:503);
+    assert.equal(Boolean(result.headers.get('set-cookie')),status===401);
+  }
+});
+
+test('registration code requests are gated without disabling password login or exposing code-only verification',async()=>{
+  const enabled=routes({emailCodeEnabled:true});
+  const disabled=routes();
+  assert.equal((await enabled.POST(post('login'),ctx('login'))).status,200);
+  assert.deepEqual(enabled.calls,['login']);
+  assert.equal((await disabled.POST(post('request-code'),ctx('request-code'))).status,404);
+  for(const api of [enabled,disabled]) {
+    const response=await api.POST(post('verify-code',{body:{email:customer.email,code:'012345',consent:true}}),ctx('verify-code'));
+    assert.equal(response.status,404);
+    assert.equal(response.headers.get('set-cookie'),null);
+  }
+  for(const action of ['request-code','register']) {
+    assert.equal((await enabled.POST(post(action,{headers:{origin:'https://other.test'}}),ctx(action))).status,403);
+    assert.equal((await enabled.POST(post(action,{headers:{'content-type':'text/plain'}}),ctx(action))).status,415);
+  }
+});
+
+test('OTP rejects an oversized streamed JSON body before sending mail',async()=>{
+  const action='request-code';
+  const api=routes({emailCodeEnabled:true,requestCode:async()=>assert.fail('oversized request reached SMTP bridge')});
+  const chunks=['{"email":"', 'я'.repeat(2048), '"}'];
+  const stream=new ReadableStream({pull(controller){
+    const chunk=chunks.shift();
+    if(chunk===undefined) controller.close();
+    else controller.enqueue(new TextEncoder().encode(chunk));
+  }});
+  const request=new NextRequest(`https://shop.test/api/account/${action}`,{
+    method:'POST',headers:{host:'shop.test',origin:'https://shop.test','content-type':'application/json'},body:stream,duplex:'half',
+  });
+  assert.equal((await api.POST(request,ctx(action))).status,413);
+});
+
+test('OTP request IP ignores spoofed headers and uses only a valid single Vercel address',async()=>{
+  const cases=[
+    [{},'192.0.2.8','127.0.0.1'],
+    [{VERCEL:'1'},'192.0.2.8','192.0.2.8'],
+    [{VERCEL:'1'},'2001:db8::8','2001:db8::8'],
+    [{VERCEL:'1'},'192.0.2.8, 198.51.100.9','127.0.0.1'],
+    [{VERCEL:'1'},'fe80::1%eth0','127.0.0.1'],
+    [{VERCEL:'1'},'','127.0.0.1'],
+  ];
+  for(const [environment,forwarded,expected] of cases) {
+    const seen=[];
+    const api=routes({emailCodeEnabled:true,requestCode:async(body,ip)=>{seen.push(ip,body.email);return {ok:true};}},environment);
+    const result=await api.POST(post('request-code',{body:{email:customer.email},headers:{'x-vercel-forwarded-for':'203.0.113.9','x-account-client-ip':'203.0.113.10','x-forwarded-for':forwarded}}),ctx('request-code'));
+    assert.equal(result.status,200);
+    assert.deepEqual(seen,[expected,customer.email]);
+    assert.deepEqual(await result.json(),{ok:true});
+    assert.match(result.headers.get('cache-control'),/no-store/);
+    assert.equal(result.headers.get('set-cookie'),null);
+  }
+});
+
+test('verified registration sets a private session only on success and preserves unrelated sessions on a bad code',async()=>{
+  const action='register';
+  const customerDto={id:customer.id,email:customer.email,first_name:customer.first_name,last_name:'',phone:''};
+  const {api:account,calls}=service([
+    {body:{token:'private-token'}},{body:{customer}},
+    {status:401,body:{message:'private'}},
+  ],otpEnv);
+  const api=routes(account);
+  const codeOnly=await api.POST(post(action,{body:{email:customer.email,code:'012345',consent:true}}),ctx(action));
+  assert.equal(codeOnly.status,400);
+  assert.equal(codeOnly.headers.get('set-cookie'),null);
+  assert.equal(calls.length,0);
+  const good=await api.POST(post(action,{body:otpInput}),ctx(action));
+  assert.equal(good.status,200);
+  assert.deepEqual(await good.json(),{customer:customerDto});
+  const cookie=good.headers.get('set-cookie');
+  assert.match(cookie,/^mm_customer_session=private-token;/);
+  for(const attribute of [/;\s*Secure\b/i,/;\s*HttpOnly\b/i,/;\s*SameSite=lax\b/i]) assert.match(cookie,attribute);
+  assert.match(good.headers.get('cache-control'),/no-store/);
+  assert.equal(calls[0].options.headers['x-account-client-ip'],'127.0.0.1');
+  const bad=await api.POST(post(action,{body:{...otpInput,code:'000000'},headers:{cookie:'mm_customer_session=old-token'}}),ctx(action));
+  assert.match(bad.headers.get('cache-control'),/no-store/);
+  assert.equal(bad.status,401);
+  assert.deepEqual(await bad.json(),{message:'Неверный или просроченный код.'});
+  assert.equal(bad.headers.get('set-cookie'),null);
 });
 
 test('HTTPS cart writes use the public Host even when NextURL identifies the internal HTTP listener', async () => {

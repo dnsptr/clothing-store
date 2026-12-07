@@ -12,15 +12,15 @@
 }
 
 .authPanel {
-  width: min(100%, 380px);
+  width: min(100%, 360px);
   text-align: center;
 }
 
 .authPanel h1 {
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 23px;
   font-weight: 400;
-  line-height: 22px;
+  line-height: 30px;
   letter-spacing: 0;
 }
 
@@ -30,11 +30,26 @@
   margin-top: 18px;
 }
 
-.authModes { display: grid; grid-template-columns: 1fr 1fr; margin-top: 24px; border-bottom: 1px solid var(--border-light); }
-.authModes button { min-height: 44px; border-bottom: 1px solid transparent; color: var(--text-secondary); font-size: 13px; }
-.authModes button[aria-pressed="true"] { border-bottom-color: var(--text-primary); color: var(--text-primary); }
+.backButton,
+.signupButton {
+  min-height: 44px;
+  color: var(--text-primary);
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.backButton { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.signupButton { margin-top: 12px; padding: 0 12px; text-decoration: underline; text-underline-offset: 4px; }
+.authPanel .input { border-radius: 3px; background: var(--bg-secondary); font-size: 16px; }
+.authPanel .primaryButton { border-radius: 3px; margin-top: 2px; font-size: 14px; }
+.passwordField { position: relative; }
+.passwordField .input { padding-inline-end: 94px; }
+.passwordToggle { position: absolute; inset-block: 2px; inset-inline-end: 4px; min-width: 82px; font-size: 12px; letter-spacing: 0; }
 .fields { display: grid; gap: 14px; min-width: 0; border: 0; }
 .field { display: grid; gap: 6px; text-align: left; font-size: 12px; line-height: 18px; letter-spacing: 0; }
+.authHint { color: var(--text-secondary); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; letter-spacing: 0; }
+.codeActions { display: grid; gap: 4px; justify-items: center; }
+.codeActions .methodButton { margin-top: 0; min-height: 36px; text-decoration: underline; text-underline-offset: 3px; }
+.codeActions .methodButton:disabled { color: var(--text-secondary); opacity: 1; text-decoration: none; }
 .consent { display: flex; align-items: flex-start; gap: 10px; text-align: left; font-size: 11px; line-height: 18px; letter-spacing: 0; }
 .consent input { flex: 0 0 16px; width: 16px; height: 16px; margin-top: 2px; }
 .consent a { text-decoration: underline; text-underline-offset: 2px; }
@@ -59,7 +74,6 @@
 .order li span:first-child { overflow-wrap: anywhere; }
 .order li span:last-child { flex: 0 0 auto; }
 
-.phoneInput,
 .input {
   display: flex;
   width: 100%;
@@ -67,51 +81,16 @@
   border: 1px solid var(--border-light);
   background: var(--bg-primary);
   color: var(--text-primary);
-}
-
-.phoneInput {
-  align-items: center;
-  padding: 0 14px;
-}
-
-.phoneInput span {
-  padding-right: 10px;
-  border-right: 1px solid var(--border-light);
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 20px;
-  letter-spacing: 0;
-}
-
-.phoneInput input,
-.input {
   min-width: 0;
+  padding: 0 14px;
   outline: 0;
-  color: var(--text-primary);
   font-size: 13px;
   line-height: 20px;
   letter-spacing: 0;
 }
 
-.phoneInput input {
-  width: 100%;
-  padding-left: 10px;
-  border: 0;
-  background: transparent;
-}
-
-.input {
-  padding: 0 14px;
-}
-
-.phoneInput:focus-within,
 .input:focus {
-  border-color: rgba(79, 62, 53, 0.34);
-}
-
-.phoneInput input::placeholder,
-.input::placeholder {
-  color: var(--text-muted);
+  border-color: var(--text-secondary);
 }
 
 .primaryButton {

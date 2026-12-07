@@ -309,6 +309,7 @@ module.exports = defineConfig({
     ...tbankNotificationModule,
     { resolve: './src/modules/checkout-access' },
     { resolve: './src/modules/checkout-holds' },
+    { resolve: './src/modules/customer-email-code' },
     ...notificationModule,
     ...paymentModules,
   ],

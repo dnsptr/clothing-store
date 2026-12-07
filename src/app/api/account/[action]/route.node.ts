@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { NextRequest, NextResponse } from "next/server";
 import { AccountError } from "@/lib/account";
 import { createAccountService } from "@/lib/account-server";
@@ -9,8 +10,11 @@ type Context = { params: Promise<{ action: string }> };
 const service = createAccountService();
 
 function reply(value: unknown, status = 200) { return NextResponse.json(value, { status, headers }); }
-function failure(error: unknown) {
-  return reply({ message: error instanceof AccountError ? error.message : "Не удалось выполнить запрос. Попробуйте ещё раз." }, error instanceof AccountError ? error.status : 500);
+function sessionReply(value: Record<string, unknown>, status = 200) {
+  return reply({ ...value, ...(service.emailCodeEnabled ? { emailCodeEnabled: true } : {}) }, status);
+}
+function failure(error: unknown, respond: typeof sessionReply = reply) {
+  return respond({ message: error instanceof AccountError ? error.message : "Не удалось выполнить запрос. Попробуйте ещё раз." }, error instanceof AccountError ? error.status : 500);
 }
 function clearCookie(response: NextResponse) { response.cookies.set(COOKIE, "", { ...cookieOptions, maxAge: 0 }); return response; }
 
@@ -31,35 +35,66 @@ function isSameOrigin(request: NextRequest): boolean {
   }
 }
 
+function accountClientIp(request: NextRequest): string {
+  // Vercel sets this header at its edge. Elsewhere there is no trusted proxy
+  // contract; use a shared rate-limit bucket rather than a spoofable address.
+  const ip = process.env.VERCEL === "1" ? request.headers.get("x-forwarded-for") : null;
+  return ip && !ip.includes("%") && isIP(ip) ? ip : "127.0.0.1";
+}
+
+async function accountBody(request: NextRequest): Promise<string> {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let size = 0;
+  let body = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return body + decoder.decode();
+      size += value.byteLength;
+      if (size > 4096) {
+        void reader.cancel().catch(() => {});
+        throw new AccountError("Слишком большой запрос.", 413);
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function GET(request: NextRequest, context: Context) {
   const { action } = await context.params;
   if (!["session", "orders", "addresses"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
   const token = request.cookies.get(COOKIE)?.value;
-  if (!token) return action === "session" ? reply({ customer: null }) : reply({ message: "Необходимо войти в личный кабинет." }, 401);
+  if (!token) return action === "session" ? sessionReply({ customer: null }) : reply({ message: "Необходимо войти в личный кабинет." }, 401);
   try {
-    if (action === "session") return reply({ customer: await service.customer(token) });
+    if (action === "session") return sessionReply({ customer: await service.customer(token) });
     const offset = Number(request.nextUrl.searchParams.get("offset") || 0);
     return reply(action === "addresses" ? await service.addresses(token, offset) : await service.orders(token, offset));
   } catch (error) {
-    if (error instanceof AccountError && error.status === 401) return clearCookie(action === "session" ? reply({ customer: null }) : failure(error));
-    return failure(error);
+    if (error instanceof AccountError && error.status === 401) return clearCookie(action === "session" ? sessionReply({ customer: null }) : failure(error));
+    return failure(error, action === "session" ? sessionReply : reply);
   }
 }
 
 export async function POST(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["login", "register", "logout", "profile", "cart", "save-address", "remove-address"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  if (!["login", "register", "request-code", "logout", "profile", "cart", "save-address", "remove-address"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  const verifiedRegistration = action === "register" && service.emailCodeEnabled;
   if (!isSameOrigin(request)) return reply({ message: "Недопустимый источник запроса." }, 403);
+  if (action === "request-code" && !service.emailCodeEnabled) return reply({ message: "Страница не найдена." }, 404);
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return reply({ message: "Ожидается JSON." }, 415);
   try {
-    const raw = await request.text();
-    if (Buffer.byteLength(raw, "utf8") > 4096) return reply({ message: "Слишком большой запрос." }, 413);
+    const raw = await accountBody(request);
     let body: Record<string, unknown>;
     try { body = JSON.parse(raw); } catch { return reply({ message: "Некорректный запрос." }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return reply({ message: "Некорректный запрос." }, 400);
     if (action === "logout") return clearCookie(reply({ success: true }));
+    if (action === "request-code") return reply(await service.requestCode(body, accountClientIp(request)));
     if (action === "login" || action === "register") {
-      const { token, customer } = await service[action](body);
+      const { token, customer } = action === "login" ? await service.login(body) : await service.register(body, accountClientIp(request));
       const response = reply({ customer });
       response.cookies.set(COOKIE, token, cookieOptions);
       return response;
@@ -73,6 +108,6 @@ export async function POST(request: NextRequest, context: Context) {
     if (action === "remove-address") return reply(await service.removeAddress(token, body));
     return reply({ customer: await service.profile(token, body) });
   } catch (error) {
-    return error instanceof AccountError && error.status === 401 ? clearCookie(failure(error)) : failure(error);
+    return action !== "request-code" && !verifiedRegistration && error instanceof AccountError && error.status === 401 ? clearCookie(failure(error)) : failure(error);
   }
 }

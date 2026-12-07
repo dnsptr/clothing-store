@@ -28,6 +28,7 @@ import { requirePaidPaymentProvider, requireCheckoutDelivery, requireCapturedCar
 import { requireCheckoutAccess, requireInlineCartAddresses } from "./store/checkout-access-guard";
 import { requireUnchangedPaymentCart } from "./store/payment-cart-guard";
 import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSaleablePayment } from "./store/onec-sale-guard";
+import { accountEmailErrorHandler, rejectNativeCustomerRegistration } from "./store/account-email/http";
 
 /**
  * Штатный роут `/hooks/payment/:provider` объявляет `preserveRawBody`
@@ -46,11 +47,16 @@ import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSa
  * `undefined` rather than fail loudly, so every write route below has an entry.
  */
 export default defineMiddlewares({
+  errorHandler: accountEmailErrorHandler,
   routes: [
     { matcher: "/admin/*", method: ["POST", "DELETE"], middlewares: [recordStaffAction] },
     { matcher: "/admin/staff-audit", method: "GET", middlewares: [authenticate("user", ["session", "bearer"])] },
     { matcher: "/admin/content/site", method: "GET", middlewares: [authenticate("user", ["session", "bearer"]), authorize([{ resource: "store", operation: PolicyOperation.read }])] },
     { matcher: "/admin/content/site", method: "POST", bodyParser: { sizeLimit: "2mb" }, middlewares: [authenticate("user", ["session", "bearer"]), authorize([{ resource: "store", operation: PolicyOperation.update }]), validateAndTransformBody(SiteEditorCommandSchema)] },
+    { matcher: "/store/account-email/request", methods: ["POST"], bodyParser: { sizeLimit: "1kb" } },
+    { matcher: "/store/account-email/verify", methods: ["POST"], bodyParser: { sizeLimit: "4kb" } },
+    { matcher: "/auth/:actor_type/:auth_provider/register", methods: ["POST"], middlewares: [rejectNativeCustomerRegistration] },
+    { matcher: "/store/customers", methods: ["POST"], middlewares: [rejectNativeCustomerRegistration] },
     {
       matcher: "/integrations/onec",
       bodyParser: false,

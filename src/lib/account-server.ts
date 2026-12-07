@@ -27,10 +27,15 @@ function addressId(value: unknown) {
   return id;
 }
 
-export function accountCredentials(input: RecordValue, registration = false) {
-  const email = text(input.email).trim().toLowerCase();
-  const password = text(input.password);
+function accountEmail(value: unknown) {
+  const email = text(value).trim().toLowerCase();
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AccountError("Укажите корректный email.");
+  return email;
+}
+
+export function accountCredentials(input: RecordValue, registration = false) {
+  const email = accountEmail(input.email);
+  const password = text(input.password);
   if (!password || password.length > 128 || (registration && password.length < 8)) throw new AccountError(registration ? "Пароль должен содержать от 8 до 128 символов." : "Укажите пароль.");
   if (registration && password !== input.password_confirmation) throw new AccountError("Пароли не совпадают.");
   if (registration && input.consent !== true) throw new AccountError("Для регистрации необходимо согласие на обработку персональных данных.");
@@ -61,15 +66,23 @@ function tokenFrom(value: unknown): string {
 export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.ProcessEnv = process.env) {
   const base = (env.MEDUSA_BACKEND_URL || env.NEXT_PUBLIC_MEDUSA_BACKEND_URL || "").replace(/\/$/, "");
   const key = env.MEDUSA_PUBLISHABLE_KEY || env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY;
+  const emailCodeEnabled = () => Boolean(env.ACCOUNT_EMAIL_CODE_SECRET);
 
-  async function request(endpoint: string, token?: string, body?: unknown, cartAccessToken?: string, method = body === undefined ? "GET" : "POST") {
+  async function request(endpoint: string, token?: string, body?: unknown, cartAccessToken?: string, method = body === undefined ? "GET" : "POST", clientIp?: string) {
     if (!base || !key || (env.DATA_MODE || env.NEXT_PUBLIC_DATA_MODE) !== "medusa") throw new AccountError("Личный кабинет временно недоступен. Попробуйте позже.", 503);
     let response: Response;
     try {
       response = await fetcher(base + endpoint, {
         method,
         cache: "no-store",
-        headers: { "Content-Type": "application/json", "x-publishable-api-key": key, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(cartAccessToken ? { "x-cart-access-token": cartAccessToken } : {}) },
+        headers: {
+          "Content-Type": "application/json",
+          "x-publishable-api-key": key,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(cartAccessToken ? { "x-cart-access-token": cartAccessToken } : {}),
+          ...(clientIp ? { "x-account-client-ip": clientIp } : {}),
+        },
+        ...(clientIp ? { redirect: "error" as const } : {}),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(15000),
       });
@@ -85,6 +98,31 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
 
   const customer = async (token: string) => customerFrom(await request("/store/customers/me", token));
 
+  async function emailCodeRequest(action: "request" | "verify", body: RecordValue, clientIp: string) {
+    const emailSecret = env.ACCOUNT_EMAIL_CODE_SECRET;
+    if (!emailSecret) throw new AccountError("Страница не найдена.", 404);
+    if (emailSecret.length < 32) throw new AccountError("Личный кабинет временно недоступен. Попробуйте позже.", 503);
+    try {
+      return await request(`/store/account-email/${action}`, emailSecret, body, undefined, "POST", clientIp);
+    } catch (error) {
+      if (error instanceof AccountError) {
+        if (error.status === 401) {
+          throw new AccountError(action === "verify" ? "Неверный или просроченный код." : "Не удалось запросить код. Попробуйте позже.", 401);
+        }
+        if (action === "verify" && error.status === 409) {
+          throw new AccountError("Этот email уже зарегистрирован. Войдите с паролем.", 409);
+        }
+      }
+      throw error;
+    }
+  }
+
+  async function requestCode(input: RecordValue, clientIp: string) {
+    const result = await emailCodeRequest("request", { email: accountEmail(input.email) }, clientIp);
+    if (result.ok !== true) throw new AccountError("Не удалось запросить код. Попробуйте позже.", 503);
+    return { ok: true };
+  }
+
   async function login(input: RecordValue) {
     const credentials = accountCredentials(input);
     let token: string;
@@ -96,6 +134,7 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     try { return { token, customer: await customer(token) }; }
     catch (error) {
       if (!(error instanceof AccountError) || error.status !== 401) throw error;
+      if (emailCodeEnabled()) throw new AccountError("Неверный email или пароль.", 401);
       // Recover an identity if account creation was interrupted after signup.
       await request("/store/customers", token, { email: credentials.email });
       token = tokenFrom(await request("/auth/token/refresh", token, {}));
@@ -103,9 +142,16 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     }
   }
 
-  async function register(input: RecordValue) {
+  async function register(input: RecordValue, clientIp: string) {
     const credentials = accountCredentials(input, true);
     const profile = accountProfile(input);
+    if (emailCodeEnabled()) {
+      const code = text(input.code);
+      if (code.length !== 6 || !/^\d{6}$/.test(code)) throw new AccountError("Введите шестизначный код.");
+      const { first_name, last_name } = profile;
+      const token = tokenFrom(await emailCodeRequest("verify", { ...credentials, code, consent: true, first_name, last_name }, clientIp));
+      return { token, customer: await customer(token) };
+    }
     let token: string;
     try { token = tokenFrom(await request("/auth/customer/emailpass/register", undefined, credentials)); }
     catch (error) {
@@ -199,5 +245,5 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return result;
   }
 
-  return { customer, login, register, profile, orders, addresses, saveAddress, removeAddress, cart };
+  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, profile, orders, addresses, saveAddress, removeAddress, cart };
 }

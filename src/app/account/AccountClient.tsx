@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, type FormEvent } from "react";
+import { useEffect, useRef, useState, useCallback, type FormEvent } from "react";
 import Link from "next/link";
 import { accountRequest, AccountError, type AccountCustomer, type AccountOrder } from "../../lib/account";
 import { getStoredCartId, useCart } from "../../context/CartContext";
@@ -11,48 +11,148 @@ import styles from "./account.module.css";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Не удалось выполнить запрос. Попробуйте ещё раз.";
 
-function AuthForm({ onSignedIn }: { onSignedIn: (customer: AccountCustomer) => void }) {
+function ConsentField() {
+  return <label className={styles.consent}><input name="consent" type="checkbox" required /><span>Даю <Link href="/info/consent" target="_blank" rel="noopener noreferrer">согласие на обработку персональных данных</Link> и принимаю <Link href="/info/privacy" target="_blank" rel="noopener noreferrer">политику обработки персональных данных</Link>.</span></label>;
+}
+
+function PasswordField({ registering }: { registering: boolean }) {
+  const [visible, setVisible] = useState(false);
+  return <div className={styles.field}>
+    <label htmlFor="account-password">Пароль</label>
+    <div className={styles.passwordField}>
+      <input id="account-password" className={styles.input} name="password" type={visible ? "text" : "password"} autoComplete={registering ? "new-password" : "current-password"} minLength={registering ? 8 : undefined} maxLength={128} required />
+      <button type="button" className={styles.passwordToggle} aria-controls="account-password" aria-label={visible ? "Скрыть пароль" : "Показать пароль"} onClick={() => setVisible(!visible)}>{visible ? "Скрыть" : "Показать"}</button>
+    </div>
+  </div>;
+}
+
+function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean; onSignedIn: (customer: AccountCustomer) => void }) {
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [enterCode, setEnterCode] = useState(false);
+  const [code, setCode] = useState("");
+  const registering = mode === "register";
+  const requestStep = registering && emailCodeEnabled && !enterCode;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const data = new FormData(event.currentTarget);
-    setBusy(true); setError("");
-    try {
-      const { customer } = await accountRequest<{ customer: AccountCustomer }>(mode, {
-        email: data.get("email"), password: data.get("password"),
-        ...(mode === "register" ? { first_name: data.get("first_name"), last_name: data.get("last_name"), password_confirmation: data.get("password_confirmation"), consent: data.get("consent") === "on" } : {}),
-      });
-      onSignedIn(customer);
-    } catch (error) { setError(errorText(error)); }
-    finally { setBusy(false); }
+  const [resendAt, setResendAt] = useState(0);
+  const pending = useRef<AbortController | null>(null);
+  const focusAfterStep = useRef(false);
+  const focusField = useCallback((input: HTMLInputElement | null) => {
+    if (input && focusAfterStep.current) {
+      focusAfterStep.current = false;
+      input.focus();
+    }
+  }, []);
+
+  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (!resendAt) return;
+    const timer = setTimeout(() => setResendAt(0), Math.max(0, resendAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [resendAt]);
+
+  async function run(action: (signal: AbortSignal) => Promise<void>) {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setError("");
+    try { await action(controller.signal); }
+    catch (error) { if (!controller.signal.aborted) setError(errorText(error)); }
+    finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
   }
-  return <section className={styles.loginZone} aria-label="Вход и регистрация">
+
+  function showCode(address: string) {
+    if (!enterCode) focusAfterStep.current = true;
+    setEmail(address);
+    setEnterCode(true);
+    setCode("");
+  }
+
+  function requestCode(address: string) {
+    return run(async signal => {
+      await accountRequest<{ ok: true }>("request-code", { email: address }, signal);
+      if (signal.aborted) return;
+      showCode(address);
+      setResendAt(Date.now() + 60_000);
+    });
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    if (requestStep) {
+      const address = String(data.get("email")).trim().toLowerCase();
+      if (address === email && resendAt > Date.now()) {
+        setError("");
+        showCode(address);
+      } else {
+        void requestCode(address);
+      }
+      return;
+    }
+    void run(async signal => {
+      const { customer } = await accountRequest<{ customer: AccountCustomer }>(mode, {
+        email: enterCode ? email : data.get("email"), password: data.get("password"),
+        ...(registering ? { first_name: data.get("first_name"), last_name: data.get("last_name"), password_confirmation: data.get("password_confirmation"), consent: data.get("consent") === "on" } : {}),
+        ...(enterCode ? { code } : {}),
+      }, signal);
+      if (!signal.aborted) onSignedIn(customer);
+    });
+  }
+
+  function changeEmail() {
+    focusAfterStep.current = true;
+    setEnterCode(false);
+    setCode("");
+    setError("");
+  }
+
+  function selectMode(nextMode: typeof mode) {
+    focusAfterStep.current = true;
+    setMode(nextMode);
+    setEnterCode(false);
+    setCode("");
+    setError("");
+  }
+
+  return <section className={styles.loginZone} aria-labelledby="account-auth-title">
     <div className={styles.authPanel}>
-      <h1>Личный кабинет</h1>
-      <div className={styles.authModes} role="group" aria-label="Вход или регистрация">
-        <button type="button" aria-pressed={mode === "login"} disabled={busy} onClick={() => { setMode("login"); setError(""); }}>Войти</button>
-        <button type="button" aria-pressed={mode === "register"} disabled={busy} onClick={() => { setMode("register"); setError(""); }}>Регистрация</button>
-      </div>
-      <form className={styles.form} onSubmit={submit} key={mode}>
+      {registering && <button type="button" className={styles.backButton} disabled={busy} onClick={() => enterCode ? changeEmail() : selectMode("login")}><span aria-hidden="true">←</span> Назад</button>}
+      <h1 id="account-auth-title">{enterCode ? "Подтвердите почту" : registering ? "Регистрация" : "Вход в личный кабинет"}</h1>
+      <form className={styles.form} onSubmit={submit} key={enterCode ? "verify" : mode}>
         <fieldset className={styles.fields} disabled={busy}>
-          {mode === "register" && <>
-            <label className={styles.field}>Имя<input className={styles.input} name="first_name" autoComplete="given-name" maxLength={80} required /></label>
-            <label className={styles.field}>Фамилия<input className={styles.input} name="last_name" autoComplete="family-name" maxLength={80} /></label>
+          {requestStep && <p className={styles.authHint}>Отправим на почту код подтверждения. Он нужен только при регистрации.</p>}
+          {!enterCode && <label className={styles.field}>Email<input ref={focusField} className={styles.input} name="email" type="email" autoComplete={registering ? "email" : "username"} defaultValue={registering ? email : undefined} maxLength={254} required /></label>}
+          {enterCode && <>
+            <p id="email-code-help" className={styles.authHint}>Отправили код на <strong>{email}</strong>. Он действует 10 минут. Если письма нет, проверьте папку «Спам».</p>
+            <label className={styles.field}>Код из письма<input ref={focusField} className={styles.input} name="code" type="text" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} aria-describedby="email-code-help" value={code} onChange={event => setCode(event.currentTarget.value.replace(/\D/g, "").slice(0, 6))} required /></label>
           </>}
-          <label className={styles.field}>Email<input className={styles.input} name="email" type="email" autoComplete="email" maxLength={254} required /></label>
-          <label className={styles.field}>Пароль<input className={styles.input} name="password" type="password" autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={mode === "register" ? 8 : undefined} maxLength={128} required /></label>
-          {mode === "register" && <>
-            <p className={styles.helperText}>Не менее 8 символов</p>
-            <label className={styles.field}>Повторите пароль<input className={styles.input} name="password_confirmation" type="password" autoComplete="new-password" minLength={8} maxLength={128} required /></label>
-            <label className={styles.consent}><input name="consent" type="checkbox" required /><span>Даю <Link href="/info/consent" target="_blank" rel="noopener noreferrer">согласие на обработку персональных данных</Link> и принимаю <Link href="/info/privacy" target="_blank" rel="noopener noreferrer">политику обработки персональных данных</Link>.</span></label>
+          {!requestStep && <>
+            {registering && <>
+              <label className={styles.field}>Имя<input className={styles.input} name="first_name" autoComplete="given-name" maxLength={80} required /></label>
+              <label className={styles.field}>Фамилия<input className={styles.input} name="last_name" autoComplete="family-name" maxLength={80} /></label>
+            </>}
+            <PasswordField registering={registering} />
+            {registering && <>
+              <p className={styles.helperText}>Не менее 8 символов</p>
+              <label className={styles.field}>Повторите пароль<input className={styles.input} name="password_confirmation" type="password" autoComplete="new-password" minLength={8} maxLength={128} required /></label>
+              <ConsentField />
+            </>}
           </>}
           {error && <p className={styles.error} role="alert">{error}</p>}
-          <button className={styles.primaryButton} type="submit" disabled={busy}>{busy ? "Подождите…" : mode === "register" ? "Создать аккаунт" : "Войти"}</button>
+          <button className={styles.primaryButton} type="submit" disabled={busy || (enterCode && code.length !== 6)}>{busy ? "Подождите…" : requestStep ? "Получить код" : registering ? "Создать аккаунт" : "Войти"}</button>
+          {enterCode && <div className={styles.codeActions}>
+            <button type="button" className={styles.methodButton} onClick={() => void requestCode(email)} disabled={Boolean(resendAt)}>{resendAt ? "Отправить код повторно можно через минуту" : "Отправить код повторно"}</button>
+            <button type="button" className={styles.methodButton} onClick={changeEmail}>Изменить email</button>
+          </div>}
         </fieldset>
       </form>
+      {!registering && <button type="button" className={styles.signupButton} disabled={busy} onClick={() => selectMode("register")}>Зарегистрироваться</button>}
     </div>
   </section>;
 }
@@ -177,13 +277,19 @@ function AccountPanel({ customer, onChange, onLogout }: { customer: AccountCusto
 
 export default function AccountClient() {
   const [customer, setCustomer] = useState<AccountCustomer | null>(null);
+  const [emailCodeEnabled, setEmailCodeEnabled] = useState(false);
   const [loading, setLoading] = useState(storefrontDataMode === "medusa");
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (storefrontDataMode !== "medusa") return;
     const controller = new AbortController();
-    accountRequest<{ customer: AccountCustomer | null }>("session", undefined, controller.signal).then(data => setCustomer(data.customer)).catch(error => {
+    accountRequest<{ customer: AccountCustomer | null; emailCodeEnabled?: true }>("session", undefined, controller.signal).then(data => {
+      if (!controller.signal.aborted) {
+        setCustomer(data.customer);
+        setEmailCodeEnabled(data.emailCodeEnabled === true);
+      }
+    }).catch(error => {
       if (!controller.signal.aborted) setError(errorText(error));
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -191,6 +297,6 @@ export default function AccountClient() {
   const signedOut = useCallback(() => setCustomer(null), []);
   if (storefrontDataMode !== "medusa") return <main className={styles.page}><section className={styles.loginZone}><div className={styles.authPanel}><h1>Личный кабинет</h1><p className={styles.helperText}>Регистрация и вход доступны на основном сайте.</p><a href="https://www.mariomikke.shop/account" className={styles.catalogLink}>Открыть личный кабинет</a></div></section></main>;
   return <main className={styles.page}>
-    {loading ? <div className={styles.loginZone}><p role="status">Загружаем личный кабинет…</p></div> : error ? <section className={styles.loginZone}><div className={styles.authPanel}><h1>Личный кабинет</h1><p className={styles.error} role="alert">{error}</p><button type="button" className={styles.methodButton} onClick={() => { setLoading(true); setError(""); setRetry(value => value + 1); }}>Повторить</button></div></section> : customer ? <AccountPanel key={customer.id} customer={customer} onChange={setCustomer} onLogout={signedOut} /> : <AuthForm onSignedIn={setCustomer} />}
+    {loading ? <div className={styles.loginZone}><p role="status">Загружаем личный кабинет…</p></div> : error ? <section className={styles.loginZone}><div className={styles.authPanel}><h1>Личный кабинет</h1><p className={styles.error} role="alert">{error}</p><button type="button" className={styles.methodButton} onClick={() => { setLoading(true); setError(""); setRetry(value => value + 1); }}>Повторить</button></div></section> : customer ? <AccountPanel key={customer.id} customer={customer} onChange={setCustomer} onLogout={signedOut} /> : <AuthForm emailCodeEnabled={emailCodeEnabled} onSignedIn={setCustomer} />}
   </main>;
 }
