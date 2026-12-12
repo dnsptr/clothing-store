@@ -1,6 +1,13 @@
 .pageWrapper {
   background-color: var(--bg-primary);
   min-height: 100vh;
+  padding-top: var(--site-chrome-height);
+}
+
+@media (max-width: 900px) {
+  .pageWrapper {
+    padding-top: var(--site-chrome-height-mobile);
+  }
 }
 
 .shell {
@@ -24,9 +31,11 @@
 
 @media (max-width: 768px) {
   .hero {
-    height: 70vh;
+    height: 64svh;
     padding-bottom: 40px;
   }
+
+  .image { object-position: center top; }
 }
 
 .imageWrapper {
@@ -70,7 +79,7 @@
   font-size: 12px;
   font-weight: 500;
   text-transform: uppercase;
-  letter-spacing: 0.15em;
+  letter-spacing: 0;
   margin-bottom: 12px;
 }
 
@@ -78,14 +87,15 @@
   font-size: 56px;
   font-weight: 300;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0;
   line-height: 1.1;
   margin-bottom: 16px;
 }
 
 @media (max-width: 768px) {
   .heroTitle {
-    font-size: 38px;
+    font-size: 34px;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -128,6 +138,9 @@
 }
 
 @media (max-width: 768px) {
+  .contentSection { padding: 28px 0 64px; }
+  .breadcrumbs { margin-bottom: 16px; }
+  .sectionHeader { margin-bottom: 20px; }
   .shell {
     padding: 0 12px;
   }

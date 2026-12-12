@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useCart } from "../context/CartContext";
 import { STOREFRONT_OUTFITS } from "../lib/collections";
-import { storefrontDataMode } from "../lib/medusa";
+import { fetchMedusaCategories, isMedusaConfigured, storefrontDataMode, type MedusaCategory } from "../lib/medusa";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { useOverlayDismiss } from "../hooks/useOverlayDismiss";
 import {
@@ -35,11 +35,21 @@ function Chevron() {
 export default function MenuDrawer() {
   const { isMenuOpen, setIsMenuOpen } = useCart();
   const [activeSubMenu, setActiveSubMenu] = useState<SubMenuType | null>(null);
+  const [categories, setCategories] = useState<MedusaCategory[] | null>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const focusTargetRef = useRef<string | null>(null);
   useBodyScrollLock(isMenuOpen);
   useOverlayDismiss(isMenuOpen, () => setIsMenuOpen(false));
+
+  useEffect(() => {
+    if (!isMenuOpen || activeSubMenu !== "clothing" || !isMedusaConfigured || categories !== null) return;
+    const controller = new AbortController();
+    void fetchMedusaCategories(controller.signal).then((result) => {
+      if (!controller.signal.aborted) setCategories(result);
+    }).catch(() => { /* Keep fallback links if the catalog is unavailable. */ });
+    return () => controller.abort();
+  }, [isMenuOpen, activeSubMenu, categories]);
 
   useEffect(() => {
     if (!isMenuOpen) {
@@ -48,7 +58,7 @@ export default function MenuDrawer() {
     }
 
     const trigger = document.querySelector<HTMLButtonElement>('button[aria-controls="site-menu-drawer"]');
-    drawerRef.current?.querySelector<HTMLAnchorElement>("a")?.focus();
+    drawerRef.current?.querySelector<HTMLAnchorElement>("a")?.focus({ preventScroll: true });
 
     const trapFocus = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
@@ -70,9 +80,9 @@ export default function MenuDrawer() {
   useEffect(() => {
     if (!isMenuOpen) return;
     if (activeSubMenu) {
-      backRef.current?.focus();
+      backRef.current?.focus({ preventScroll: true });
     } else if (focusTargetRef.current) {
-      document.getElementById(focusTargetRef.current)?.focus();
+      document.getElementById(focusTargetRef.current)?.focus({ preventScroll: true });
       focusTargetRef.current = null;
     }
   }, [activeSubMenu, isMenuOpen]);
@@ -83,6 +93,9 @@ export default function MenuDrawer() {
     setActiveSubMenu(null);
   };
   const subMenu = activeSubMenu ? subMenus[activeSubMenu] : null;
+  const subMenuItems = activeSubMenu === "clothing" && categories?.length
+    ? [CLOTHING_CATEGORIES[0], ...categories.map(({ handle, name }) => ({ label: name, href: `/catalog?category=${encodeURIComponent(handle)}` }))]
+    : subMenu?.items;
 
   const subMenuButton = (name: SubMenuType) => (
     <li key={name}>
@@ -121,7 +134,7 @@ export default function MenuDrawer() {
         <div className={styles.drawerSpacer}>
           <span className={styles.drawerLabel}>Каталог</span>
         </div>
-        <div className={`${styles.panelContainer} ${activeSubMenu !== null ? styles.slideSubPanel : ""}`}>
+        <div className={styles.panelContainer}>
           <div className={`${styles.panel} ${activeSubMenu !== null ? styles.mainPanelInactive : ""}`}>
             <ul className={styles.menuList}>
               <li><Link className={styles.menuItem} href={CATALOG_SECTIONS.new.href} onClick={closeMenu}>{CATALOG_SECTIONS.new.label}</Link></li>
@@ -162,7 +175,7 @@ export default function MenuDrawer() {
                   <h3 className={styles.subPanelTitle}>{subMenu.label}</h3>
                 </div>
                 <ul className={styles.subMenuList}>
-                  {subMenu.items.map((item) => (
+                  {subMenuItems?.map((item) => (
                     <li key={item.href + item.label}><Link className={styles.subMenuItem} href={item.href} onClick={closeMenu}>{item.label}</Link></li>
                   ))}
                 </ul>

@@ -412,7 +412,8 @@
   }
 
   .filtersBand {
-    top: var(--site-chrome-height-mobile);
+    position: relative;
+    top: auto;
     height: auto;
     padding: 10px 0;
   }

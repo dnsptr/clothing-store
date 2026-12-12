@@ -16,7 +16,6 @@ import {
   CLOTHING_SECTION_CATEGORY_SLUGS,
   MATERIALS,
   getCatalogTitle,
-  getCategoryBySlug,
   getMaterialBySlug,
 } from "../../lib/catalog";
 import styles from "./catalog.module.css";
@@ -222,7 +221,6 @@ function CatalogContent() {
     new Set(products.flatMap((product) => product.availableSizes)),
   );
 
-  const category = categoryParam ? getCategoryBySlug(categoryParam) : undefined;
   const material = materialParam ? getMaterialBySlug(materialParam) : undefined;
   // FE-004 A3 — KNOWN LIMITATION: in medusa mode only the category tab is applied
   // server-side (via category_id). Every filter below — the section/material
@@ -234,9 +232,8 @@ function CatalogContent() {
     if (categoryParam) {
       // Server already narrowed by category id — accept the loaded page as-is.
       if (isMedusa && categoryId) return true;
-      return category
-        ? product.categorySlug === category.slug
-        : product.category === categoryParam;
+      return product.categorySlug === categoryParam ||
+        product.categorySlugs?.includes(categoryParam) || product.category === categoryParam;
     }
     if (material) return product.materialSlugs.includes(material.slug);
     if (sectionParam === "new") return Boolean(product.isNew);

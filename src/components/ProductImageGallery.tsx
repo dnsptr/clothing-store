@@ -3,7 +3,7 @@
 import { PointerEvent, useRef, useState } from "react";
 import ProductPhoto from "./ProductPhoto";
 import Link from "next/link";
-import { withBasePath } from "../lib/assets";
+import { PRODUCT_IMAGE_PLACEHOLDER, withBasePath } from "../lib/assets";
 import styles from "./ProductImageGallery.module.css";
 
 interface ProductImageGalleryProps {
@@ -58,7 +58,7 @@ export default function ProductImageGallery({
     >
       <ProductPhoto
         key={frames[activeImageIndex]}
-        src={withBasePath(frames[activeImageIndex])}
+        src={withBasePath(frames[activeImageIndex] || frames[0] || PRODUCT_IMAGE_PLACEHOLDER)}
         alt={alt}
         fill
         sizes={sizes}

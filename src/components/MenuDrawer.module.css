@@ -28,6 +28,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overflow: clip;
   transform: translateX(-100%);
   transition:
     width 0.38s cubic-bezier(0.16, 1, 0.3, 1),
@@ -63,6 +64,7 @@
 
 .panelContainer {
   flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(2, 360px);
   width: 720px;
@@ -238,7 +240,8 @@
 }
 
 @media (max-width: 768px) {
-  .drawer {
+  .drawer,
+  .drawerExpanded {
     width: 100%;
   }
 
@@ -248,26 +251,21 @@
 
   .panelContainer {
     display: flex;
-    width: 200%;
-    height: calc(100dvh - var(--header-height-mobile));
-    transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  .slideSubPanel {
-    transform: translateX(-50%);
+    width: 100%;
+    height: auto;
   }
 
   .panel {
-    flex: 0 0 50%;
-    width: 50%;
+    flex: 1 1 0;
   }
 
   .panel + .panel {
     border-left: 0;
   }
 
-  .mainPanelInactive {
-    visibility: hidden;
+  .mainPanelInactive,
+  .panel[inert] {
+    display: none;
   }
 
   .subPanelHeader {
