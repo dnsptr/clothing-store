@@ -109,6 +109,8 @@ interface CartContextType {
   /** Последняя неудавшаяся операция с корзиной, текстом для покупателя. */
   cartError: string | null;
   dismissCartError: () => void;
+  cartAddition: { productName: string } | null;
+  dismissCartAddition: () => void;
   favoriteProductIds: string[];
   favoriteCount: number;
   toggleFavorite: (productId: string) => void;
@@ -162,6 +164,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [serverCartTotals, setServerCartTotals] = useState({ subtotal: 0, shipping: 0, tax: 0, discount: 0 });
   const [mutationCount, setMutationCount] = useState(0);
   const [cartError, setCartError] = useState<string | null>(null);
+  const [cartAddition, setCartAddition] = useState<{ productName: string } | null>(null);
   const cartItemsRef = useRef<CartItem[]>([]);
   const cartHydrationGeneration = useRef(0);
   const mutationQueue = useRef(Promise.resolve());
@@ -405,11 +408,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
    * превращается в состояние, которое интерфейс обязан показать.
    */
   const dismissCartError = () => setCartError(null);
+  const dismissCartAddition = React.useCallback(() => setCartAddition(null), []);
 
   const runCartMutation = (operation: () => Promise<void>, failureMessage: string) => {
     setCartError(null);
     return enqueueCartMutation(operation).catch((error: unknown) => {
       console.error(`[Cart] ${failureMessage}`, error);
+      setCartAddition(null);
       setCartError(failureMessage);
     });
   };
@@ -429,11 +434,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       // Full reconciliation: resolves lineItemId for every local item from server state
       syncRemoteCart(cart);
       const line = cart.items?.find((item) => item.variant_id === newItem.variantId);
-      if (line) {
-        const { product, quantity } = newItem;
-        trackMetricaProduct("add", { id: product.productId || product.id, name: product.name, category: product.category,
-          price: line.unit_price ?? product.variants.find(variant => variant.variantId === newItem.variantId)?.price ?? product.price, quantity });
-      }
+      if (!line) throw new Error("The new item is missing from the cart response.");
+      const { product, quantity } = newItem;
+      trackMetricaProduct("add", { id: product.productId || product.id, name: product.name, category: product.category,
+        price: line.unit_price ?? product.variants.find(variant => variant.variantId === newItem.variantId)?.price ?? product.price, quantity });
+      setCartAddition({ productName: product.name });
       return;
     }
 
@@ -460,6 +465,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       cartItemsRef.current = updatedItems;
       return updatedItems;
     });
+    setCartAddition({ productName: newItem.product.name });
   }, "Не удалось добавить товар в корзину. Попробуйте ещё раз.");
 
   const removeFromCart = (productId: string, size: string, colorHex: string) => runCartMutation(async () => {
@@ -807,6 +813,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         isCartMutating,
         cartError,
         dismissCartError,
+        cartAddition,
+        dismissCartAddition,
         favoriteProductIds,
         favoriteCount,
         toggleFavorite,

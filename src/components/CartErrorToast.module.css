@@ -1,23 +1,24 @@
 .toast {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 200;
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  max-width: min(360px, calc(100vw - 32px));
+  width: min(100%, 360px);
+  justify-content: space-between;
   padding: 14px 14px 14px 16px;
   border-left: 2px solid var(--accent-danger);
   background: var(--bg-primary);
   box-shadow: 0 8px 28px rgba(29, 23, 20, 0.16);
 }
 
+.success { border-left-color: #3c6b59; }
+.cartLink { display: block; margin-top: 6px; text-decoration: underline; text-underline-offset: 3px; }
+
 .message {
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .dismiss {
@@ -36,11 +37,4 @@
   color: var(--text-primary);
 }
 
-@media (max-width: 600px) {
-  .toast {
-    right: 12px;
-    left: 12px;
-    bottom: 12px;
-    max-width: none;
-  }
-}
+@media (max-width: 600px) { .toast { width: 100%; } }

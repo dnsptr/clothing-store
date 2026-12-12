@@ -58,8 +58,10 @@ export default function RootLayout({
             <RouteScrollReset />
             {children}
             <MenuDrawer />
-            <CartErrorToast />
-            <Metrica />
+            <div className="storefront-notices">
+              <CartErrorToast />
+              <Metrica />
+            </div>
           </CartProvider>
         </CatalogProvider>
       </body>

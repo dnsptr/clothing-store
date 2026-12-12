@@ -8,7 +8,7 @@ import { useCatalog } from "../../context/CatalogContext";
 import { productImageSrc } from "../../lib/assets";
 import { formatPrice, formatPriceOrUnknown } from "../../lib/format";
 import { isCheckoutEnabled } from "../../lib/medusa";
-import { DEFAULT_RECOMMENDATION_SIZE, findAddableVariant, selectableSizes } from "../../lib/shop";
+import { findAddableVariant, selectableSizes } from "../../lib/shop";
 import styles from "./cart.module.css";
 
 function BookmarkIcon({ active = false }: { active?: boolean }) {
@@ -62,6 +62,7 @@ export default function CartPageClient() {
       <div className={styles.shell}>
         <div className={styles.cartLayout}>
           <div className={styles.content}>
+            <h1 className={styles.title}>Корзина</h1>
             <section className={styles.items} aria-label="Товары в корзине">
               {cartItems.map((item, index) => {
                 const itemKey = `${item.product.id}-${item.selectedSize}-${item.selectedColor.hex}-${index}`;
@@ -83,12 +84,13 @@ export default function CartPageClient() {
                       </Link>
                     </div>
 
-                    <div className={styles.colorCell} aria-label={`Цвет: ${item.selectedColor.name}`}>
-                      <span className={styles.colorDot} style={{ backgroundColor: item.selectedColor.hex }} />
-                      <span>{item.selectedColor.name}</span>
+                    <div className={styles.options}>
+                      {item.selectedColor.name && <span className={styles.colorCell} title={item.selectedColor.name} aria-label={`Цвет: ${item.selectedColor.name}`}>
+                        <span className={styles.colorDot} style={{ backgroundColor: item.selectedColor.hex }} />
+                        <span>{item.selectedColor.name}</span>
+                      </span>}
+                      {item.selectedSize && <span className={styles.sizeCell}>{item.selectedSize}</span>}
                     </div>
-
-                    <span className={styles.sizeCell}>{item.selectedSize}</span>
 
                     <div className={styles.quantity} aria-label="Количество товара">
                       <button
@@ -129,86 +131,6 @@ export default function CartPageClient() {
                 );
               })}
             </section>
-
-            {recommendations.length > 0 && (
-              <section className={styles.recommendations} aria-label="Дополните заказ">
-                <h2>Дополните заказ</h2>
-                <div className={styles.recommendGrid}>
-                  {recommendations.map((product) => {
-                    const sizes = selectableSizes(product);
-                    const selectedSize = recommendationSizes[product.id] ??
-                      (sizes.includes(DEFAULT_RECOMMENDATION_SIZE) ? DEFAULT_RECOMMENDATION_SIZE : sizes[0]);
-                    const isSaved = isFavorite(product.id);
-                    const addableVariant = findAddableVariant(product, { size: selectedSize });
-
-                    return (
-                    <article className={styles.recommendCard} key={product.id}>
-                      <div className={styles.recommendImageWrap}>
-                        <Link href={`/product/${product.id}`} className={styles.recommendImageLink} aria-label={product.name}>
-                          <ProductPhoto
-                            src={productImageSrc(product.images)}
-                            alt={product.name}
-                            fill
-                            sizes="(max-width: 767px) 45vw, 20vw"
-                            className={styles.recommendImage}
-                          />
-                        </Link>
-                        <button
-                          type="button"
-                          className={styles.recommendAdd}
-                          onClick={() => toggleFavorite(product.id)}
-                          aria-label={isSaved ? `Убрать ${product.name} из избранного` : `Добавить ${product.name} в избранное`}
-                          aria-pressed={isSaved}
-                        >
-                          <BookmarkIcon active={isSaved} />
-                        </button>
-                      </div>
-                      <Link href={`/product/${product.id}`} className={styles.recommendName}>{product.name}</Link>
-                      <p className={styles.recommendPrice}>{formatPrice(product.price)}</p>
-                      <div className={styles.recommendSizes} aria-label={`Размер для ${product.name}`}>
-                        {sizes.map((size) => (
-                          <button
-                            key={size}
-                            type="button"
-                            className={`${styles.recommendSize} ${
-                              selectedSize === size ? styles.recommendSizeActive : ""
-                            }`}
-                            onClick={() =>
-                              setRecommendationSizes((previous) => ({
-                                ...previous,
-                                [product.id]: size,
-                              }))
-                            }
-                            aria-pressed={selectedSize === size}
-                          >
-                            {size}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        className={styles.recommendCartButton}
-                        onClick={() => {
-                          if (!addableVariant) return;
-                          addToCart({
-                            product,
-                            selectedSize,
-                            selectedColor: product.colors[0],
-                            variantId: addableVariant.variantId,
-                            quantity: 1,
-                          });
-                        }}
-                        disabled={isCartMutating || !addableVariant}
-                        aria-busy={isCartMutating}
-                      >
-                        Добавить
-                      </button>
-                    </article>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
           </div>
 
           <aside className={styles.summary} aria-label="Итог заказа">
@@ -262,6 +184,88 @@ export default function CartPageClient() {
               </>
             )}
           </aside>
+
+          {recommendations.length > 0 && (
+            <section className={styles.recommendations} aria-label="Дополните заказ">
+              <h2>Дополните заказ</h2>
+              <div className={styles.recommendGrid}>
+                {recommendations.map((product) => {
+                  const sizes = selectableSizes(product);
+                  const selectedSize = recommendationSizes[product.id] ?? (sizes.length === 1 ? sizes[0] : "");
+                  const isSaved = isFavorite(product.id);
+                  const addableVariant = sizes.length > 1 && !selectedSize ? undefined : findAddableVariant(product, { size: selectedSize });
+                  const variantColor = product.colors.find((color) => color.name === addableVariant?.options.Цвет);
+
+                  return (
+                  <article className={styles.recommendCard} key={product.id}>
+                    <div className={styles.recommendImageWrap}>
+                      <Link href={`/product/${product.id}`} className={styles.recommendImageLink} aria-label={product.name}>
+                          <ProductPhoto
+                          src={productImageSrc(product.images)}
+                          alt={product.name}
+                          fill
+                          sizes="(max-width: 767px) 45vw, 20vw"
+                          className={styles.recommendImage}
+                        />
+                      </Link>
+                      <button
+                        type="button"
+                        className={styles.recommendAdd}
+                        onClick={() => toggleFavorite(product.id)}
+                        aria-label={isSaved ? `Убрать ${product.name} из избранного` : `Добавить ${product.name} в избранное`}
+                        aria-pressed={isSaved}
+                      >
+                        <BookmarkIcon active={isSaved} />
+                      </button>
+                    </div>
+                    <Link href={`/product/${product.id}`} className={styles.recommendName}>{product.name}</Link>
+                    <p className={styles.recommendPrice}>{formatPrice(product.price)}</p>
+                    {sizes.length === 1 ? <span className={styles.recommendOnlySize}>{sizes[0]}</span> : sizes.length > 1 && (
+                    <div className={styles.recommendSizes} role="group" aria-label={`Размер для ${product.name}`}>
+                      {sizes.map((size) => (
+                        <button
+                          key={size}
+                          type="button"
+                          className={`${styles.recommendSize} ${
+                            selectedSize === size ? styles.recommendSizeActive : ""
+                          }`}
+                          onClick={() =>
+                            setRecommendationSizes((previous) => ({
+                              ...previous,
+                              [product.id]: size,
+                            }))
+                          }
+                          aria-pressed={selectedSize === size}
+                        >
+                          {size}
+                        </button>
+                      ))}
+                    </div>
+                    )}
+                    <button
+                      type="button"
+                      className={styles.recommendCartButton}
+                      onClick={() => {
+                        if (!addableVariant) return;
+                        addToCart({
+                          product,
+                          selectedSize,
+                          selectedColor: variantColor ?? { name: "", hex: "" },
+                          variantId: addableVariant.variantId,
+                          quantity: 1,
+                        });
+                      }}
+                      disabled={isCartMutating || !addableVariant}
+                      aria-busy={isCartMutating}
+                    >
+                      {!selectedSize && sizes.length > 1 ? "Выберите размер" : "Добавить"}
+                    </button>
+                  </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </main>

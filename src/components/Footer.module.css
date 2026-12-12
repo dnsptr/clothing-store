@@ -183,3 +183,14 @@
   text-decoration: underline;
   cursor: pointer;
 }
+
+.credit {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  letter-spacing: 0;
+  text-underline-offset: 3px;
+}
+
+.credit:hover,
+.credit:focus-visible { text-decoration: underline; }

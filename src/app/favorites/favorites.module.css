@@ -115,21 +115,30 @@
 }
 
 .sizeList {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-top: 4px;
 }
 
-.sizeButton {
-  height: 30px;
+.sizeButton,
+.singleSize {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 32px;
+  padding: 4px 8px;
+  max-width: 100%;
   border: 1px solid var(--border-light);
   color: var(--text-primary);
   font-size: 10px;
   line-height: 16px;
   letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
 
+.singleSize { align-self: flex-start; }
 .sizeButtonActive {
   border-color: var(--text-primary);
 }
@@ -138,15 +147,22 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 38px;
+  min-height: 44px;
+  padding: 6px;
+  text-align: center;
   margin-top: 2px;
   background: var(--text-primary);
   color: var(--bg-primary);
   font-size: 10px;
   font-weight: 500;
   line-height: 16px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
   text-transform: uppercase;
+}
+
+.addButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .emptyState {
@@ -188,6 +204,8 @@
   .grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .sizeButton { min-width: 44px; min-height: 44px; }
 }
 
 @media (max-width: 900px) {

@@ -15,12 +15,20 @@
 .cartLayout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(278px, 320px);
+  grid-template-areas: "items summary" "recommendations summary";
   align-items: start;
-  gap: clamp(38px, 5vw, 96px);
+  row-gap: 48px;
+  column-gap: clamp(38px, 5vw, 96px);
 }
 
 .content {
+  grid-area: items;
   min-width: 0;
+}
+
+.title {
+  margin-bottom: 16px;
+  font: 400 22px/30px var(--font-sans);
 }
 
 .items {
@@ -29,7 +37,7 @@
 
 .item {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) 112px 64px 92px 106px 30px;
+  grid-template-columns: minmax(160px, 1fr) minmax(140px, 188px) 90px max-content 32px;
   align-items: center;
   gap: 16px;
   min-height: 124px;
@@ -64,6 +72,14 @@
   opacity: 0.62;
 }
 
+.options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px 12px;
+}
+
 .colorCell {
   display: flex;
   align-items: center;
@@ -86,8 +102,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 54px;
-  height: 34px;
+  min-width: 34px;
+  min-height: 28px;
+  padding: 3px 7px;
   border: 1px solid var(--border-light);
   color: var(--text-primary);
   font-size: 11px;
@@ -97,7 +114,7 @@
 
 .quantity {
   display: grid;
-  grid-template-columns: 28px 34px 28px;
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
   align-items: center;
   width: 90px;
   height: 34px;
@@ -153,6 +170,7 @@
 }
 
 .summary {
+  grid-area: summary;
   padding-top: 1px;
 }
 
@@ -267,7 +285,7 @@
 }
 
 .recommendations {
-  margin-top: 74px;
+  grid-area: recommendations;
   padding-top: 18px;
   border-top: 1px solid var(--border-light);
 }
@@ -346,20 +364,30 @@
 }
 
 .recommendSizes {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 3px;
   margin-top: 7px;
 }
 
-.recommendSize {
-  height: 24px;
+.recommendSize,
+.recommendOnlySize {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 32px;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 3px 6px;
   border: 1px solid var(--border-light);
   color: var(--text-primary);
   font-size: 9px;
   line-height: 14px;
   letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
+
+.recommendOnlySize { margin-top: 7px; }
 
 .recommendSizeActive {
   border-color: var(--text-primary);
@@ -370,20 +398,22 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: 30px;
+  min-height: 30px;
   margin-top: 6px;
   background: var(--text-primary);
   color: var(--bg-primary);
   font-size: 9px;
   font-weight: 500;
   line-height: 14px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
   text-transform: uppercase;
 }
 
-.recommendCartButton:hover {
+.recommendCartButton:hover:not(:disabled) {
   opacity: 0.86;
 }
+
+.recommendCartButton:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .emptyState {
   display: flex;
@@ -422,16 +452,12 @@
 
 @media (max-width: 1100px) {
   .item {
-    grid-template-columns: minmax(160px, 1fr) 86px 56px 90px 92px 30px;
+    grid-template-columns: minmax(120px, 1fr) minmax(72px, 120px) 90px max-content 32px;
     gap: 10px;
-  }
-
-  .colorCell span:last-child {
-    display: none;
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 900px) {
   .page {
     margin-top: var(--site-chrome-height-mobile);
     padding-top: 34px;
@@ -442,67 +468,71 @@
   }
 
   .cartLayout {
-    grid-template-columns: 1fr;
-    gap: 36px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "items" "summary" "recommendations";
+    gap: 24px;
   }
 
   .item {
-    grid-template-columns: minmax(0, 1fr) 54px 30px;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-areas: "name remove" "options options" "price quantity";
     gap: 10px;
     min-height: 112px;
   }
 
-  .colorCell,
-  .sizeCell,
-  .linePrice {
-    grid-column: 1;
-  }
+  .productCell { grid-area: name; }
+  .options { grid-area: options; }
 
-  .colorCell {
-    grid-row: 2;
-  }
-
-  .sizeCell {
-    grid-row: 2;
-    justify-self: start;
-    margin-left: 32px;
-  }
+  .colorCell { overflow-wrap: anywhere; }
 
   .quantity {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-area: quantity;
+    grid-template-columns: 40px minmax(0, 1fr) 40px;
+    width: 114px;
+    height: 44px;
+    justify-self: end;
+  }
+
+  .quantity button, .quantity span {
+    height: 42px;
   }
 
   .linePrice {
-    grid-row: 3;
+    grid-area: price;
+    font-size: 14px;
     text-align: left;
   }
 
   .removeButton {
-    grid-column: 3;
-    grid-row: 1;
-  }
-
-  .summary {
-    order: -1;
+    grid-area: remove;
+    width: 44px;
+    height: 44px;
+    justify-self: end;
   }
 
   .summaryLinks {
-    display: none;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px 14px;
   }
+
+  .totals dt,
+  .totals dd { font-size: 13px; }
+
+  .totals div:last-child dd { font-size: 16px; font-weight: 500; }
+  .summaryNote { font-size: 11px; line-height: 16px; }
 
   .promoControl {
     margin-top: 0;
-  }
-
-  .recommendations {
-    margin-top: 48px;
   }
 
   .recommendGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 18px 8px;
   }
+
+  .recommendSize { min-width: 44px; min-height: 44px; }
+  .recommendCartButton { min-height: 44px; padding: 6px; }
 
   .emptyState {
     min-height: 480px;

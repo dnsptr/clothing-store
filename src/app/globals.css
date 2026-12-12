@@ -124,6 +124,21 @@ input {
   padding-left: var(--page-gutter);
 }
 
+.storefront-notices {
+  position: fixed;
+  z-index: 1200;
+  right: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  width: min(440px, calc(100% - 32px));
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.storefront-notices > * { pointer-events: auto; }
+
 @media (max-width: 768px) {
   :root {
     --page-gutter: 8px;

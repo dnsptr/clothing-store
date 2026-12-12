@@ -29,14 +29,13 @@ export default function Metrica() {
     trackMetricaHit(pathname);
   }, [choice, pathname]);
 
-  if (!metricaId) return null;
   return <>
-    {choice === "analytics" && <Script id="mario-mikke-metrica" src="https://mc.yandex.ru/metrika/tag.js" strategy="afterInteractive" />}
+    {metricaId && choice === "analytics" && <Script id="mario-mikke-metrica" src="https://mc.yandex.ru/metrika/tag.js" strategy="afterInteractive" />}
     {(choice === null || settings) && <aside className={styles.banner} aria-label="Настройки cookie">
-      <p>Необходимые cookie помогают корзине и входу. Аналитические cookie Яндекс.Метрики используются только с вашего согласия. <Link href="/info/cookies">Политика cookie</Link></p>
+      <p>Сайт сохраняет корзину и избранное и поддерживает вход с помощью cookie и локального хранилища. {metricaId && "Аналитические cookie Яндекс.Метрики используются только с вашего согласия. "}<Link href="/info/cookies">Политика cookie</Link></p>
       <div className={styles.actions}>
-        <button type="button" onClick={() => { setAnalyticsPreference("necessary"); setSettings(false); }}>Только необходимые</button>
-        <button type="button" onClick={() => { setAnalyticsPreference("analytics"); setSettings(false); }}>Разрешить аналитику</button>
+        <button type="button" onClick={() => { setAnalyticsPreference("necessary"); setSettings(false); }}>{metricaId ? "Только необходимые" : "Понятно"}</button>
+        {metricaId && <button type="button" onClick={() => { setAnalyticsPreference("analytics"); setSettings(false); }}>Разрешить аналитику</button>}
       </div>
     </aside>}
   </>;

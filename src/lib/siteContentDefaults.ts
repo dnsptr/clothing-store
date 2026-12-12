@@ -17,7 +17,7 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
       { label: "Реквизиты и контакты", href: "/info/requisites" },
     ],
     contactTitle: "Связаться с нами", contactText: "Поможем с вопросами о заказе, доставке и возврате.",
-    phone: "+7 (926) 057-72-05", phoneHref: "+79260577205", email: "rauf.zamanov@mail.ru", copyright: "MARIO MIKKE",
+    phone: "+7 (926) 057-72-05", phoneHref: "+79260577205", email: "Mario_mikke@mail.ru", copyright: "MARIO MIKKE",
   },
   pages: INFO_PAGES,
 };

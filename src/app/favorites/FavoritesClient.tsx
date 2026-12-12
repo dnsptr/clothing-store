@@ -54,12 +54,9 @@ export default function FavoritesClient() {
         <section className={styles.grid} aria-label="Избранные товары">
           {favoriteProducts.map((product) => {
             const sizes = selectableSizes(product);
-            const selectedSize = selectedSizes[product.id] ?? sizes[0];
-            const selectedColor = product.colors[0];
-            const addableVariant = findAddableVariant(product, {
-              size: selectedSize,
-              colorName: selectedColor?.name,
-            });
+            const selectedSize = selectedSizes[product.id] ?? (sizes.length === 1 ? sizes[0] : "");
+            const addableVariant = sizes.length > 1 && !selectedSize ? undefined : findAddableVariant(product, { size: selectedSize });
+            const selectedColor = product.colors.find((color) => color.name === addableVariant?.options.Цвет) ?? { name: "", hex: "" };
 
             return (
               <article key={product.id} className={styles.card}>
@@ -88,7 +85,8 @@ export default function FavoritesClient() {
                   </Link>
                   <span className={styles.price}>{formatPrice(product.price)}</span>
 
-                  <div className={styles.sizeList} aria-label={`Размер для ${product.name}`}>
+                  {sizes.length === 1 ? <span className={styles.singleSize}>{sizes[0]}</span> : sizes.length > 1 && (
+                  <div className={styles.sizeList} role="group" aria-label={`Размер для ${product.name}`}>
                     {sizes.map((size) => (
                       <button
                         key={size}
@@ -108,6 +106,7 @@ export default function FavoritesClient() {
                       </button>
                     ))}
                   </div>
+                  )}
 
                   <button
                     type="button"
@@ -125,7 +124,7 @@ export default function FavoritesClient() {
                     disabled={isCartMutating || !addableVariant}
                     aria-busy={isCartMutating}
                   >
-                    Добавить в корзину
+                    {!selectedSize && sizes.length > 1 ? "Выберите размер" : "Добавить в корзину"}
                   </button>
                 </div>
               </article>

@@ -1,8 +1,5 @@
 .banner {
-  position: fixed;
-  z-index: 180;
-  inset: auto 16px max(16px, env(safe-area-inset-bottom)) auto;
-  width: min(440px, calc(100% - 32px));
+  width: 100%;
   background: #fff;
   color: #242323;
   border: 1px solid #d5d3d0;
