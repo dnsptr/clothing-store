@@ -1,0 +1,9 @@
+**
+!package.json
+!package-lock.json
+!next.config.ts
+!tsconfig.json
+!src/**
+!public/**
+!medusa-prototype/vendor/picomatch/**
+**/.env*

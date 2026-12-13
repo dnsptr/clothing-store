@@ -1,0 +1,10 @@
+www.mariomikke.ru {
+	redir https://mariomikke.ru{uri} 308
+}
+
+mariomikke.ru {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:19482 {
+		header_up X-Storefront-Client-IP {remote_host}
+	}
+}

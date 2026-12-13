@@ -1,0 +1,26 @@
+name: mm-storefront
+services:
+  storefront:
+    image: mm-storefront:${STOREFRONT_TAG:?Set STOREFRONT_TAG}
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:19482:3000"
+    mem_limit: 768m
+    cpus: 0.75
+    pids_limit: 180
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      TRUST_STOREFRONT_CADDY: "1"
+      NEXT_PUBLIC_SITE_URL: https://mariomikke.ru
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/catalog').then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      timeout: 8s
+      start_period: 15s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"

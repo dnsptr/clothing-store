@@ -1,0 +1,45 @@
+name: Timeweb storefront
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: timeweb-storefront
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.repository == 'dnsptr/clothing-store'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build storefront
+        env:
+          NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY }}
+          NEXT_PUBLIC_MEDUSA_REGION_ID: ${{ vars.NEXT_PUBLIC_MEDUSA_REGION_ID }}
+          NEXT_PUBLIC_YANDEX_METRIKA_ID: ${{ vars.NEXT_PUBLIC_YANDEX_METRIKA_ID }}
+        run: |
+          docker build -f Dockerfile.storefront -t storefront:release \
+            --build-arg NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY \
+            --build-arg NEXT_PUBLIC_MEDUSA_REGION_ID \
+            --build-arg NEXT_PUBLIC_YANDEX_METRIKA_ID .
+          docker create --name bundle storefront:release
+          docker export bundle | gzip -1 > "$RUNNER_TEMP/storefront.gz"
+      - name: Deploy only the current main
+        env:
+          DEPLOY_KEY: ${{ secrets.TIMEWEB_STOREFRONT_KEY }}
+        run: |
+          set -eu
+          umask 077
+          key="$RUNNER_TEMP/timeweb"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          unset DEPLOY_KEY
+          echo '129.101.103.52 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILnQyk5M2aStx5CMMVbbjGaP1alcQYbXHt29Fa8r37L3' > "$RUNNER_TEMP/hosts"
+          test "$(git ls-remote https://github.com/dnsptr/clothing-store.git refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          ssh -T -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/hosts" root@129.101.103.52 "deploy $GITHUB_SHA" < "$RUNNER_TEMP/storefront.gz"

@@ -111,7 +111,8 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  ...(isPagesExport ? { output: "export" as const } : {}),
+  ...(isPagesExport ? { output: "export" as const } :
+    process.env.BUILD_TARGET === "timeweb" ? { output: "standalone" as const } : {}),
   // Версия Next в заголовке ответа — бесплатная подсказка о том, какие CVE
   // пробовать.
   poweredByHeader: false,

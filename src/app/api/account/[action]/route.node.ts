@@ -36,9 +36,10 @@ function isSameOrigin(request: NextRequest): boolean {
 }
 
 function accountClientIp(request: NextRequest): string {
-  // Vercel sets this header at its edge. Elsewhere there is no trusted proxy
-  // contract; use a shared rate-limit bucket rather than a spoofable address.
-  const ip = process.env.VERCEL === "1" ? request.headers.get("x-forwarded-for") : null;
+  // Only enable this behind a loopback-only listener with Caddy overwriting the header.
+  const ip = process.env.TRUST_STOREFRONT_CADDY === "1"
+    ? request.headers.get("x-storefront-client-ip")
+    : process.env.VERCEL === "1" ? request.headers.get("x-forwarded-for") : null;
   return ip && !ip.includes("%") && isIP(ip) ? ip : "127.0.0.1";
 }
 
