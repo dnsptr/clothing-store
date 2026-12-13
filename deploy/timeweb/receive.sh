@@ -16,7 +16,14 @@ timeout 600 docker import --change 'USER node' --change 'WORKDIR /app' \
 probe=$(docker run -d --memory 512m --cpus 0.6 --cap-drop ALL --security-opt no-new-privileges \
   -e NEXT_PUBLIC_SITE_URL=https://mariomikke.ru -p 127.0.0.1:19483:3000 "mm-storefront:$tag")
 trap 'docker rm -f "$probe" >/dev/null' EXIT
-curl -fsS --retry 8 --retry-connrefused --retry-delay 1 --max-time 10 http://127.0.0.1:19483/catalog -o /dev/null
+for attempt in {1..15}; do
+  if curl -fsS --max-time 4 http://127.0.0.1:19483/catalog -o /dev/null; then break; fi
+  if [[ $attempt == 15 ]]; then
+    echo "Storefront failed readiness check" >&2
+    exit 1
+  fi
+  sleep 1
+done
 curl -fsS --max-time 20 http://127.0.0.1:19483/ -o /dev/null
 docker rm -f "$probe" >/dev/null
 trap - EXIT
