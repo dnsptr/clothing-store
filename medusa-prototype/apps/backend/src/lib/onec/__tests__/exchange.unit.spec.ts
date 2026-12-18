@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CHUNK_LIMIT, cookieToken, exchangeConfig, ExchangeStore, safeFilename, validBasicAuth } from "../exchange";
+import { CHUNK_LIMIT, FILE_LIMIT, cookieToken, exchangeConfig, ExchangeStore, safeFilename, validBasicAuth } from "../exchange";
 import { inspectCommerceXml } from "../xml";
 
 const xml = '<?xml version="1.0" encoding="UTF-8"?><КоммерческаяИнформация ВерсияСхемы="2.10"><Каталог><Товары><Товар><Ид>sku-1</Ид></Товар><Товар><Ид>sku-2</Ид></Товар></Товары></Каталог><ПакетПредложений><Предложения><Предложение/></Предложения><Склады><Склад/></Склады><ТипыЦен><ТипЦены/></ТипыЦен></ПакетПредложений></КоммерческаяИнформация>';
@@ -176,6 +176,26 @@ it("bounds total session storage independently of the file count", async () => {
     }
     await expect(store.upload(session, "third.xml", Buffer.from("x"))).rejects.toThrow("Storage limit");
   });
+});
+
+it("accepts a ninth catalog chunk and preserves only safe history after XML cleanup", async () => {
+  let time = now;
+  const catalog = new ExchangeStore({ enabled: true, username: "test", password, root }, () => time, FILE_LIMIT);
+  const token = await catalog.create();
+  const session = await catalog.authenticate(token);
+  await catalog.init(session);
+  await catalog.upload(session, "import.xml", Buffer.from(xml));
+  for (let i = 0; i < 9; i++) await catalog.upload(session, "import.xml", Buffer.alloc(CHUNK_LIMIT, 32));
+  await catalog.inspect(session, "import.xml");
+  await catalog.complete(session);
+  time += 4 * 86400000;
+  const history = await catalog.history();
+  expect(history.sessions).toEqual([]);
+  expect(history.archived[0].files[0].summary).toEqual(expectedSummary);
+  expect(JSON.stringify(history)).not.toContain(token);
+  expect(JSON.stringify(history)).not.toContain("credentialVersion");
+  time += 90 * 86400000;
+  expect(await catalog.history()).toMatchObject({ archived: [], lastVerified: session.updatedAt });
 });
 
 it("cleans retained session directories after three days during journal access", async () => {

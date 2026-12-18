@@ -63,6 +63,7 @@ it("preserves existing IDs/SKUs, separates equal characteristics and never propo
   expect(action.create.find(variant => variant.metadata.onec_offer_id === "source#b")?.options.Цвет).toBe("бежевый (вариант 2)")
   expect(action.create.every(variant => variant.manage_inventory && !variant.allow_backorder)).toBe(true)
   expect(action.create[0].weight).toBe(350)
+  expect(action.create.find(v => v.metadata.onec_offer_id === "source#b")?.metadata.onec_review_required).toBe(true)
   expect(action.update[0]).toEqual({ id: "existing", metadata: expect.objectContaining({ other: "keep-variant", onec_offer_id: "source#a" }), prices: [{ currency_code: "rub", amount: 5500 }] })
   expect(action.metadata.catalog_profile).toEqual(existing.metadata!.catalog_profile)
   expect(result.inventoryWrites).toBe(false)

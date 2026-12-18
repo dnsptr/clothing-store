@@ -7,8 +7,8 @@ export async function GET(_req: MedusaRequest, res: MedusaResponse): Promise<voi
   try {
     const config = exchangeConfig();
     const store = new ExchangeStore(config);
-    const sessions = config.enabled ? await store.locked(() => store.journal(), 1500) : [];
-    res.json({ enabled: config.enabled, mode: "dry_run", ...(config.enabled ? { authority: "1c", articles: ONEC_CATALOG_ARTICLES } : {}), sessions });
+    const history = config.enabled ? await store.locked(() => store.history(), 1500) : { sessions: [] };
+    res.json({ enabled: config.enabled, mode: "dry_run", ...(config.enabled ? { authority: "1c", articles: ONEC_CATALOG_ARTICLES } : {}), ...history });
   } catch {
     res.status(503).json({ message: "Журнал обмена недоступен. Проверьте настройки и доступ к хранилищу." });
   }

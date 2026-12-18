@@ -19,7 +19,10 @@ const CatalogEditorPage = () => {
   const [filter, setFilter] = useState<CatalogFilter>("all")
   const [loading, setLoading] = useState(true)
   const [q, setQ] = useState("")
-  const [selected, setSelected] = useState<{ id: string; section?: CatalogSection } | null>(null)
+  const [selected, setSelected] = useState<{ id: string; section?: CatalogSection } | null>(() => {
+    const id = new URLSearchParams(window.location.search).get("product")
+    return id && /^prod_[a-z0-9_-]+$/i.test(id) ? { id, section: "variants" } : null
+  })
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState("")
   const [article, setArticle] = useState("")

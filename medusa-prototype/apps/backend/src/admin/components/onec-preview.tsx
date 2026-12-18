@@ -67,6 +67,20 @@ export function OnecPreview({ sessions }: { sessions: Session[] }) {
     {error && <p role="alert" className="break-words text-sm text-ui-fg-error">{error}</p>}
     {!effectiveCatalog || !effectiveOffers ? <p className="text-sm text-ui-fg-subtle">Нужны проверенные файлы каталога и предложений одного обмена.</p> : null}
     {report && <>
+      <Heading level="h2">Изменения из 1С</Heading>
+      {report.products.map(product => {
+        const changes = report.rows.filter(row => row.sourceProductId === product.source.id && row.status !== "parent" &&
+          (row.status !== "linked" || row.price.changed || row.warnings.includes("withdrawn_characteristic") || row.warnings.includes("bound_dimensions_differ")))
+        if (!changes.length) return null
+        return <details key={product.source.id} className="border-b border-ui-border-base pb-3 text-sm">
+          <summary className="cursor-pointer">{product.source.name} · {changes.length}</summary>
+          {changes.map((row,i) => <p className="py-1" key={i}>{row.color || "Без цвета"} · {row.size || "Без размера"}: {row.warnings.includes("withdrawn_characteristic") ? "Помечен к удалению" :
+            row.warnings.includes("bound_dimensions_differ") ? "Изменились характеристики" :
+            row.status !== "linked" ? "Проверить привязку" : ""}
+            {row.price.changed && ` Цена: ${money(row.price.current)} → ${money(row.price.incoming)}`}</p>)}
+          {product.candidates.length === 1 && <Link className="text-ui-fg-interactive underline" to={`/catalog-editor?product=${product.candidates[0].id}`}>Открыть варианты и фотографии</Link>}
+        </details>
+      })}
       <p className="text-sm">Товары, цены, остатки и связи не изменены. Кандидат — не подтверждённая связь.</p>
       {report.scope && <div className="space-y-2 border-l-2 border-ui-border-strong pl-3 text-sm">
         <p>Источник цен и наличия: 1С. Получено артикулов: {report.scope.receivedArticles.length} из {report.scope.expectedArticles.length}.</p>

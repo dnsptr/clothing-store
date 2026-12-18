@@ -10,7 +10,10 @@ type ExchangeJournal = {
   mode: "dry_run";
   authority?: "1c";
   articles?: string[];
+  lastVerified?: string;
+  archived?: ExchangeJournal["sessions"];
   sessions: {
+    limitError?: string;
     id: string; createdAt: string; updatedAt: string; complete: boolean; expired: boolean; mode: "dry_run";
     files: { name: string; bytes: number; status: "received" | "validated" | "invalid"; sha256?: string;
       summary?: { version: string; products: number; offers: number; warehouseElements: number; priceTypes: number } }[];
@@ -47,16 +50,21 @@ const IntegrationsPage = () => {
     <Text>Товары, цены и остатки не изменяются. Успешная проверка XML не означает загрузку данных в каталог.</Text>
     <Text className="text-ui-fg-subtle">Заказы, резервирование, ZIP и изображения в этом обмене не поддерживаются.</Text>
     {data?.articles && <div className="space-y-2 text-sm"><p>Основной источник цен, характеристик и остатков: 1С.</p><p className="break-words">Ассортимент ({data.articles.length}): {data.articles.join(", ")}</p></div>}
+    <Text>Последняя завершённая проверка XML: {data?.lastVerified ? new Date(data.lastVerified).toLocaleString("ru-RU") : "нет данных"}</Text>
+    {data?.lastVerified && Date.now() - Date.parse(data.lastVerified) > 86400000 && <Text className="text-ui-fg-error">Больше суток без успешной проверки. Проверьте расписание обмена в 1С.</Text>}
+    <Text className="text-ui-fg-subtle">Файлы доступны 3 дня, история сеансов хранится 90 дней.</Text>
     </section>
     {data && <OnecPreview sessions={data.sessions} />}
     {error && <p role="alert" className="px-6 py-4 text-ui-fg-error">{error}</p>}
     {loading && <p role="status" className="px-6 py-4">Загрузка журнала…</p>}
-    {!loading && !error && data && !data.sessions.length && <p className="px-6 py-12 text-center text-ui-fg-subtle">Сеансов обмена пока нет.</p>}
-    {data?.sessions.map((session) => <section key={session.id} className="border-b border-ui-border-base last:border-b-0">
+    {!loading && !error && data && !data.sessions.length && !data.archived?.length && <p className="px-6 py-12 text-center text-ui-fg-subtle">Нет сеансов за последние 90 дней.</p>}
+    {data && [...data.sessions, ...(data.archived ?? [])].map((session, index) => <section key={session.id} className="border-b border-ui-border-base last:border-b-0">
       <div className="flex flex-wrap items-center gap-3 px-6 py-4">
-        <Badge color={session.complete ? "green" : "grey"}>{session.complete ? "Проверка завершена" : session.expired ? "Сеанс истёк" : "Приём файлов"}</Badge>
+        {index >= data.sessions.length && <Badge color="grey">Архив</Badge>}
+        <Badge color={session.limitError ? "red" : session.complete ? "green" : "grey"}>{session.limitError ? "Ошибка 413" : session.complete ? "Проверка завершена" : session.files.some(f => f.status === "invalid") ? "Ошибка XML" : session.files.length && session.files.every(f => f.status === "validated") ? "XML проверен" : session.expired ? "Сеанс истёк" : "Приём файлов"}</Badge>
         <Text>{new Date(session.createdAt).toLocaleString("ru-RU")}</Text>
       </div>
+      {session.limitError && <p className="px-6 pb-4 text-ui-fg-error">{session.limitError}. Проверьте отбор номенклатуры в 1С и повторите полный обмен.</p>}
       <code className="block break-all px-6 pb-4 text-xs">{session.id}</code>
       {session.files.length ? <div className="overflow-x-auto">
         <table className="w-full min-w-[650px] text-left text-sm">

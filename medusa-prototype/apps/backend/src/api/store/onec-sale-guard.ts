@@ -9,9 +9,11 @@ function unavailable(res: MedusaResponse) {
 async function onecSaleAllowed(query: ReceiptQuery, ids: string[]) {
   const idsToCheck = [...new Set(ids)]
   if (!idsToCheck.length) return true
-  const { data } = await query.graph<{ id: string; product?: { status?: string; metadata?: Record<string, unknown> | null } }>({
-    entity: "product_variant", filters: { id: idsToCheck }, fields: ["id", "product.status", "product.metadata"],
+  const { data } = await query.graph<{ id: string; metadata?: Record<string, unknown> | null; product?: { status?: string; metadata?: Record<string, unknown> | null } }>({
+    entity: "product_variant", filters: { id: idsToCheck }, fields: ["id", "metadata", "product.status", "product.metadata"],
   })
+  if (data.some(v => v.metadata?.onec_review_required === true &&
+    !(Array.isArray(v.product?.metadata?.editor_approved_ids) && v.product.metadata.editor_approved_ids.includes(v.id)))) return false
   const found = new Map(data.map(variant => [variant.id, variant.product]))
   return data.length === idsToCheck.length && idsToCheck.every(id => {
     const product = found.get(id)

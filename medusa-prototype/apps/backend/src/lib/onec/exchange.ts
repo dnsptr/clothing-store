@@ -6,8 +6,8 @@ import { inspectCommerceXml, type CommerceSummary } from "./xml";
 
 export const ONEC_COOKIE = "mm_onec";
 export const CHUNK_LIMIT = 1024 * 1024;
-export const FILE_LIMIT = 8 * CHUNK_LIMIT;
-const SESSION_LIMIT = 16 * CHUNK_LIMIT;
+export const FILE_LIMIT = 32 * CHUNK_LIMIT;
+const HISTORY_RETENTION = 90 * 24 * 60 * 60 * 1000;
 const SESSION_TTL = 2 * 60 * 60 * 1000;
 const RETENTION = 3 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 20;
@@ -15,6 +15,7 @@ const MAX_SESSIONS = 20;
 type ExchangeConfig = { enabled: boolean; username: string; password: string; root: string };
 type ExchangeFile = { name: string; bytes: number; status: "received" | "validated" | "invalid"; summary?: CommerceSummary; sha256?: string };
 type ExchangeSession = {
+  limitError?: string;
   id: string; credentialVersion: string; createdAt: string; updatedAt: string;
   initialized: boolean; complete: boolean; files: ExchangeFile[];
 };
@@ -47,10 +48,10 @@ export function validBasicAuth(header: string | undefined, config: ExchangeConfi
   return colon > 0 && equalSecret(value.slice(0, colon), config.username) && equalSecret(value.slice(colon + 1), config.password);
 }
 
-export function cookieToken(header: string | undefined): string {
-  const matches = (header || "").split(";").map((part) => part.trim()).filter((part) => part.startsWith(ONEC_COOKIE + "="));
+export function cookieToken(header: string | undefined, cookie = ONEC_COOKIE): string {
+  const matches = (header || "").split(";").map((part) => part.trim()).filter((part) => part.startsWith(cookie + "="));
   if (matches.length !== 1) throw new ExchangeError("Session required", 401);
-  const token = matches[0].slice(ONEC_COOKIE.length + 1);
+  const token = matches[0].slice(cookie.length + 1);
   if (!/^[a-f0-9]{64}$/.test(token)) throw new ExchangeError("Invalid session", 401);
   return token;
 }
@@ -63,7 +64,40 @@ export function safeFilename(value: unknown): string {
 }
 
 export class ExchangeStore {
-  constructor(private config: ExchangeConfig, private now = () => Date.now()) {}
+  constructor(private config: ExchangeConfig, private now = () => Date.now(), private fileLimit = 8 * CHUNK_LIMIT) {}
+  private entry({ id, createdAt, updatedAt, files, complete, limitError }: ExchangeSession) {
+    return { id, createdAt, updatedAt, files, complete, ...(limitError ? { limitError } : {}), expired: this.now() - Date.parse(createdAt) > SESSION_TTL, mode: "dry_run" as const };
+  }
+  private async archive(session: ExchangeSession) {
+    const dir = path.join(this.config.root, ".history");
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const target = path.join(dir, session.id + ".json");
+    await fs.writeFile(target + ".tmp", JSON.stringify(this.entry(session)), { mode: 0o600 });
+    await fs.rename(target + ".tmp", target);
+  }
+  async history() {
+    const sessions = await this.journal();
+    const dir = path.join(this.config.root, ".history");
+    const names = await fs.readdir(dir).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return [];
+      throw e;
+    });
+    const archived: typeof sessions = [];
+    const verified = (item: typeof sessions[number]) => !item.limitError && item.files.length > 0 && item.files.every(f => f.status === "validated");
+    let last = sessions.filter(verified).sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    for (const name of names.filter(n => /^[a-f0-9]{64}\.json$/.test(n))) {
+      const item = this.entry(JSON.parse(await fs.readFile(path.join(dir, name), "utf8")));
+      if (item.id + ".json" !== name) throw new ExchangeError("Invalid history record", 503);
+      if (verified(item) && (!last || item.updatedAt > last.updatedAt)) last = item;
+      archived.push(item);
+    }
+    const recent: typeof sessions = [];
+    for (const item of archived) {
+      if (this.now() - Date.parse(item.updatedAt) <= HISTORY_RETENTION) recent.push(item);
+      else if (item !== last) await fs.unlink(path.join(dir, item.id + ".json"));
+    }
+    return { sessions, archived: recent.sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)), lastVerified: last?.updatedAt };
+  }
   private credentialVersion() { return createHash("sha256").update(this.config.username + "\0" + this.config.password).digest("hex"); }
   private directory(id: string): string {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new ExchangeError("Invalid storage identifier", 503);
@@ -101,7 +135,10 @@ export class ExchangeStore {
       const session = await this.read(name);
       if (this.now() - Date.parse(session.updatedAt) > RETENTION) {
         // Only generated digest-named directories inside the private spool.
-        if (prune) await fs.rm(this.directory(name), { recursive: true, force: true });
+        if (prune) {
+          await this.archive(session);
+          await fs.rm(this.directory(name), { recursive: true, force: true });
+        }
       } else sessions.push(session);
     }
     return sessions.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -139,8 +176,11 @@ export class ExchangeStore {
     let file = session.files.find((file) => file.name === name);
     if (file && file.status !== "received") throw new ExchangeError("File already checked; start a new session to resend");
     if (!file && session.files.length >= 8) throw new ExchangeError("Too many files", 413);
-    if ((file?.bytes || 0) + bytes.length > FILE_LIMIT || session.files.reduce((sum, file) => sum + file.bytes, 0) + bytes.length > SESSION_LIMIT) {
-      throw new ExchangeError("Storage limit exceeded", 413);
+    const oversized = (file?.bytes || 0) + bytes.length > this.fileLimit;
+    if (oversized || session.files.reduce((sum, file) => sum + file.bytes, 0) + bytes.length > 2 * this.fileLimit) {
+      session.limitError = oversized ? `Файл ${name} превышает ${this.fileLimit / CHUNK_LIMIT} МиБ` : `Сеанс превышает ${2 * this.fileLimit / CHUNK_LIMIT} МиБ`;
+      await this.save(session);
+      throw new ExchangeError(`Storage limit exceeded: ${oversized ? name : "session"}. Check product selection in 1C.`, 413);
     }
     await fs.appendFile(path.join(this.directory(session.id), name), bytes, { mode: 0o600 });
     if (!file) { file = { name, bytes: 0, status: "received" }; session.files.push(file); }
@@ -166,7 +206,7 @@ export class ExchangeStore {
     return file;
   }
   async complete(session: ExchangeSession): Promise<void> {
-    if (!session.files.length || session.files.some((file) => file.status !== "validated")) throw new ExchangeError("Validate every received file first");
+    if (session.limitError || !session.files.length || session.files.some((file) => file.status !== "validated")) throw new ExchangeError("Validate every received file first");
     session.complete = true;
     await this.save(session);
   }
@@ -183,6 +223,6 @@ export class ExchangeStore {
     return { bytes, source: { sessionId: id, filename: name, sha256: file.sha256, receivedAt: session.updatedAt } }
   }
   async journal(prune = true) {
-    return (await this.sessions(prune)).map(({ id, createdAt, updatedAt, files, complete }) => ({ id, createdAt, updatedAt, complete, expired: this.now() - Date.parse(createdAt) > SESSION_TTL, mode: "dry_run" as const, files }));
+    return (await this.sessions(prune)).map(s => this.entry(s));
   }
 }

@@ -33,6 +33,7 @@ export interface Product {
   materialSlugs: string[];
   availableSizes: string[];
   images: string[];
+  colorGalleries?: Record<string, string[]>;
   colors: { name: string; hex: string }[];
   options: ProductOption[];
   variants: ProductVariant[];

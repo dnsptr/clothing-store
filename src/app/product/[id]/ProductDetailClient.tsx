@@ -195,6 +195,8 @@ function ProductView({ product }: { product: Product }) {
       ),
     ) ?? colors[0] ?? null;
   const [selectedColor, setSelectedColor] = useState(defaultColor);
+  const gallery = selectedColor && product.colorGalleries && Object.hasOwn(product.colorGalleries, selectedColor.name)
+    ? product.colorGalleries[selectedColor.name] : product.images;
   const [selectedSize, setSelectedSize] = useState(isSingleSize ? soleSize : "");
   const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
   const [savedPhotoIndexes, setSavedPhotoIndexes] = useState<number[]>([]);
@@ -299,9 +301,10 @@ function ProductView({ product }: { product: Product }) {
   return (
     <>
       <div className={styles.productGrid}>
-        <div className={styles.gallery} aria-label="Фотографии изделия">
-          {product.images.map((imageUrl, index) => {
-            const isSaved = savedPhotoIndexes.includes(index);
+        <div key={selectedColor?.name} className={styles.gallery} aria-label="Фотографии изделия">
+          {gallery.map((imageUrl, index) => {
+            const photoIndex = product.images.indexOf(imageUrl);
+            const isSaved = savedPhotoIndexes.includes(photoIndex);
 
             return (
               <figure className={styles.imageWrapper} key={imageUrl}>
@@ -316,7 +319,7 @@ function ProductView({ product }: { product: Product }) {
                 <button
                   type="button"
                   className={`${styles.photoBookmark} ${isSaved ? styles.photoBookmarkActive : ""}`}
-                  onClick={() => toggleSavedPhoto(index)}
+                  onClick={() => toggleSavedPhoto(photoIndex)}
                   aria-label={isSaved ? "Убрать фото из избранного" : "Сохранить фото в избранное"}
                   aria-pressed={isSaved}
                 >

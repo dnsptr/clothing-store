@@ -1,5 +1,5 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
-import { CHUNK_LIMIT, cookieToken, exchangeConfig, ExchangeError, ExchangeStore, ONEC_COOKIE, safeFilename, validBasicAuth } from "../../../lib/onec/exchange";
+import { CHUNK_LIMIT, FILE_LIMIT, cookieToken, exchangeConfig, ExchangeError, ExchangeStore, ONEC_COOKIE, safeFilename, validBasicAuth } from "../../../lib/onec/exchange";
 
 const failures = new Map<string, { count: number; until: number }>();
 function allowLogin(ip: string): boolean {
@@ -36,7 +36,7 @@ async function exchange(req: MedusaRequest, res: MedusaResponse): Promise<void> 
     if (!config.enabled) throw new ExchangeError("Exchange is disabled", 503);
     const { type, mode } = req.query;
     if (type !== "catalog") throw new ExchangeError("Only catalog dry-run is supported; disable order exchange");
-    const store = new ExchangeStore(config);
+    const store = new ExchangeStore(config, Date.now, FILE_LIMIT);
     if (mode === "checkauth") {
       if (req.method !== "GET") throw new ExchangeError("GET required", 405);
       if (!allowLogin(req.socket.remoteAddress || "unknown")) throw new ExchangeError("Too many login attempts", 429);

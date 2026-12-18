@@ -168,7 +168,9 @@ export function planCatalogSync(
           const sku = `MM-1C-${article}-${syncDigest([catalog.catalogId, row.sourceOfferId]).slice(0, 16)}`
           if (products.some(other => other.variants?.some(candidate => candidate.sku === sku))) fail(`Article ${article}: generated SKU is already in use without a binding`)
           const packaging = Object.fromEntries((["weight", "length", "width", "height"] as const).flatMap(key => typeof product[key] === "number" && product[key]! > 0 ? [[key, product[key]]] : []))
-          create.push({ product_id: product.id, title: `${size} / ${color}`, sku, options: { Цвет: color, Размер: size }, prices: [{ currency_code: "rub", amount: row.price.incoming! }], metadata: { ...fields, onec_display_color: color, onec_display_size: size }, manage_inventory: true, allow_backorder: false, ...packaging })
+          const knownColor = variants.some(v => dims(v).color === color && !paused.has(v.id) &&
+            (v.metadata?.onec_review_required !== true || (Array.isArray(metadata.editor_approved_ids) && metadata.editor_approved_ids.includes(v.id))))
+          create.push({ product_id: product.id, title: `${size} / ${color}`, sku, options: { Цвет: color, Размер: size }, prices: [{ currency_code: "rub", amount: row.price.incoming! }], metadata: { ...fields, onec_display_color: color, onec_display_size: size, ...(!knownColor ? { onec_review_required: true } : {}) }, manage_inventory: true, allow_backorder: false, ...packaging })
           links.push({ offerId: row.sourceOfferId, variantId: null, sku, color, size, price: row.price.incoming! })
         }
       }

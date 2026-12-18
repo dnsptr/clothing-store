@@ -66,6 +66,7 @@ interface MedusaStoreProduct {
     values?: { value?: string | null }[];
   }[];
   variants?: {
+    metadata?: unknown;
     id?: string | null;
     sku?: string | null;
     manage_inventory?: boolean | null;
@@ -368,6 +369,10 @@ function normalizeImageUrl(url: string) {
 function mapMedusaProduct(product: MedusaStoreProduct): Product | null {
   const metadata = isRecord(product.metadata) ? product.metadata : {};
   const paused = new Set(getStringArray(metadata.onec_paused_variants));
+  const approved = new Set(getStringArray(metadata.editor_approved_ids));
+  for (const v of product.variants ?? []) {
+    if (v.id && isRecord(v.metadata) && v.metadata.onec_review_required === true && !approved.has(v.id)) paused.add(v.id);
+  }
   const profile = isRecord(metadata.catalog_profile) ? metadata.catalog_profile : {};
   const measurements = (Array.isArray(profile.measurements) ? profile.measurements.slice(0, 100) : []).flatMap((row) => {
     if (!isRecord(row) || typeof row.size !== "string" || typeof row.label !== "string" || typeof row.value !== "string") return [];
@@ -436,6 +441,28 @@ function mapMedusaProduct(product: MedusaStoreProduct): Product | null {
     typeof image.url === "string" ? [normalizeImageUrl(image.url)] : [],
   );
   const colors = getColors(metadata.colors).filter(color => !paused.size || variants.some(variant => variant.options.Цвет === color.name));
+  const galleries = new Map<string, string[]>();
+  const colorOptions = options.find(option => option.title === "Цвет");
+  if (colorOptions && Array.isArray(metadata.color_editor)) {
+    const labels = new Map<string, string>();
+    for (const item of metadata.color_editor) {
+      if (!isRecord(item) || typeof item.color !== "string" || !colorOptions.values.includes(item.color)) continue;
+      const label = typeof item.label === "string" ? item.label.trim() : "";
+      if (label && !colorOptions.values.includes(label) && !Array.from(labels.values()).includes(label)) labels.set(item.color, label);
+      const name = labels.get(item.color) ?? item.color;
+      const urls = unique(getStringArray(item.photos).map(url => normalizeImageUrl(url)).filter(url => images.includes(url)));
+      if (urls.length) galleries.set(name, urls);
+      const swatch = colors.find(c => c.name === item.color);
+      const hex = typeof item.hex === "string" && /^#[\da-f]{6}$/i.test(item.hex) ? item.hex : swatch?.hex;
+      if (swatch) Object.assign(swatch, { name, hex });
+      else if (hex) colors.push({ name, hex });
+    }
+    colorOptions.values = colorOptions.values.map(value => labels.get(value) ?? value);
+    for (const variant of variants) {
+      const label = labels.get(variant.options.Цвет);
+      if (label) variant.options.Цвет = label;
+    }
+  }
   const price = variants[0]?.price ?? (paused.size ? product.variants?.find(variant =>
     typeof variant.id === "string" && paused.has(variant.id) && typeof variant.calculated_price?.calculated_amount === "number",
   )?.calculated_price?.calculated_amount : undefined);
@@ -482,6 +509,7 @@ function mapMedusaProduct(product: MedusaStoreProduct): Product | null {
     materialSlugs: getStringArray(metadata.material_slugs),
     availableSizes: sizes,
     images,
+    colorGalleries: Object.fromEntries(galleries),
     colors,
     options,
     variants,
@@ -860,7 +888,7 @@ async function getRussianRegionId(signal?: AbortSignal, revalidate?: number) {
 }
 
 const PRODUCT_FIELDS =
-  "*variants.calculated_price,*variants.options,+variants.inventory_quantity,*options,*options.values,*categories,*images,+metadata";
+  "*variants.calculated_price,*variants.options,+variants.inventory_quantity,+variants.metadata,*options,*options.values,*categories,*images,+metadata";
 
 function mapProductsPage(products: MedusaStoreProduct[]): Product[] {
   return products

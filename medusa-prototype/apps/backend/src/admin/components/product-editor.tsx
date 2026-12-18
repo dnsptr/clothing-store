@@ -4,6 +4,7 @@ import { ArrowUpMini, ArrowDownMini, Trash } from "@medusajs/icons"
 import { Badge, Button, Heading, Input, Label, Textarea, toast } from "@medusajs/ui"
 import { sdk } from "../lib/sdk"
 import { resolveMediaPreviewUrl } from "../lib/media"
+import { ColorEditor, readColors, type ColorSetting } from "./color-editor"
 import { PROFILE_FIELDS, readProfile, type CatalogProfile } from "../../lib/catalog-profile"
 import { applyProfileTemplate, catalogQuality, readMeasurements, measurementProblems, type CatalogSection, type Measurement } from "../../lib/catalog-quality"
 
@@ -12,7 +13,8 @@ interface ProductRow {
   metadata?: Record<string, unknown>; thumbnail?: string | null
   images: { id: string; url: string }[]
   categories?: { id: string; name: string }[]; collection_id?: string | null
-  variants?: { id: string; title: string; sku?: string; manage_inventory?: boolean; allow_backorder?: boolean; prices?: { currency_code: string; amount: number }[] }[]
+  options?: { id: string; title: string }[]
+  variants?: { id: string; title: string; sku?: string; options?: { option_id: string; value: string }[]; metadata?: Record<string, unknown>; manage_inventory?: boolean; allow_backorder?: boolean; prices?: { currency_code: string; amount: number }[] }[]
 }
 type LabelImage = { name: string; url: string }
 const sectionLabels: Record<CatalogSection, string> = {
@@ -26,6 +28,7 @@ export const ProductEditor = ({ id, initialSection = "details" }: { id: string; 
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
   const [images, setImages] = useState<string[]>([])
+  const [colors, setColors] = useState<ColorSetting[]>([])
   const [labels, setLabels] = useState<LabelImage[]>([])
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([])
   const [collections, setCollections] = useState<{ id: string; title: string }[]>([])
@@ -47,10 +50,14 @@ export const ProductEditor = ({ id, initialSection = "details" }: { id: string; 
     setError("")
     try {
       const data = await sdk.client.fetch<{ product: ProductRow }>(`/admin/products/${id}`, {
-        query: { fields: "*variants,*variants.prices,*categories,*images,+metadata" },
+        query: { fields: "*variants,*variants.prices,*variants.options,*options,*categories,*images,+metadata" },
       })
       const p = data.product
       setProduct(p); setTitle(p.title); setDescription(p.description ?? "")
+      const option = p.options?.find(o => o.title === "Цвет")
+      setColors(readColors((p.variants ?? []).map(v => ({
+        id: v.id, review: v.metadata?.onec_review_required === true, color: v.options?.find(o => o.option_id === option?.id)?.value || String(v.metadata?.onec_display_color ?? ""),
+      })), p.metadata ?? {}))
       setProfile(readProfile(p.metadata?.catalog_profile))
       setPreview(p.metadata?.storefront_preview === true)
       setMeasurements(readMeasurements((p.metadata?.catalog_profile as Record<string, unknown> | undefined)?.measurements))
@@ -92,9 +99,19 @@ export const ProductEditor = ({ id, initialSection = "details" }: { id: string; 
     try {
       const { product: current } = await sdk.client.fetch<{ product: ProductRow }>(`/admin/products/${id}`)
       if (current.updated_at !== product.updated_at) throw new Error("Товар изменён другим сотрудником. Обновите страницу и проверьте изменения.")
+      const settings = colors.map(({color,label,hex,photos,hidden}) => ({color,label:label.trim(),hex,photos:photos.filter(url => images.includes(url)),hidden}))
+      const names = settings.map(c => (c.label || c.color).toLowerCase())
+      if (settings.some((c,i) => c.label && (names.indexOf(names[i]) !== names.lastIndexOf(names[i]) || settings.some(other => other !== c && other.color === c.label)))) throw new Error("Укажите разные названия цветов")
+      if (colors.some((c,i) => c.pending && !c.hidden && !settings[i].photos.length)) throw new Error("Выберите фото перед подтверждением нового цвета")
+      const manual = new Set(Array.isArray(current.metadata?.editor_paused_ids) ? current.metadata.editor_paused_ids : [])
+      const paused = new Set(Array.isArray(current.metadata?.onec_paused_variants) ? current.metadata.onec_paused_variants : [])
+      for (const c of colors) for (const variant of c.ids) {
+        if (c.hidden && (!paused.has(variant) || manual.has(variant))) { manual.add(variant); paused.add(variant) }
+        if (!c.hidden && manual.has(variant)) { manual.delete(variant); paused.delete(variant) }
+      }
       await sdk.admin.product.update(id, {
         title: title.trim() || product.title, description, status,
-        metadata: { ...current.metadata, storefront_preview: preview, catalog_profile: { ...(current.metadata?.catalog_profile as Record<string, unknown> ?? {}), ...profile, measurements: readMeasurements(measurements), label_images: labels } },
+        metadata: { ...current.metadata, ...(colors.length ? { color_editor: settings, editor_paused_ids: [...manual], onec_paused_variants: [...paused], editor_approved_ids: colors.filter(c => !c.hidden).flatMap(c => c.ids) } : {}), storefront_preview: preview, catalog_profile: { ...(current.metadata?.catalog_profile as Record<string, unknown> ?? {}), ...profile, measurements: readMeasurements(measurements), label_images: labels } },
         images: images.map((url) => ({ url })), thumbnail: images[0] ?? null,
         categories: categoryIds.map((categoryId) => ({ id: categoryId })), collection_id: collectionId || null,
       })
@@ -200,6 +217,7 @@ export const ProductEditor = ({ id, initialSection = "details" }: { id: string; 
         {measurementProblems(measurements).map(message => <p key={message} className="text-ui-fg-error text-sm">{message}</p>)}
       </div>}
       {tab === "Варианты и цены" && <div className="space-y-4">
+        <ColorEditor colors={colors} images={images} storefront={storefront} change={next => { setColors(next); setDirty(true) }} />
         <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Цвет / размер</th><th>SKU</th><th>Цена</th></tr></thead><tbody>
           {product.variants?.map((variant) => <tr key={variant.id}><td className="py-3">{variant.title}</td><td>{variant.sku || "Не указан"}</td><td>{variant.prices?.filter((price) => price.currency_code === "rub").map((price) => `${price.amount.toLocaleString("ru-RU")} ₽`).join(", ") || "Не указана"}</td></tr>)}
         </tbody></table></div>
