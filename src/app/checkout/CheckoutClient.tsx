@@ -9,7 +9,9 @@ import { useCart } from "../../context/CartContext";
 import { useCatalog } from "../../context/CatalogContext";
 import { productImageSrc } from "../../lib/assets";
 import { formatPrice, formatPriceOrUnknown } from "../../lib/format";
-import { isCheckoutEnabled, type MedusaShippingOption } from "../../lib/medusa";
+import { isCheckoutEnabled, medusaPaymentProviderId, TBANK_PAYMENT_PROVIDER_ID, type MedusaShippingOption } from "../../lib/medusa";
+import PickupPicker from "./PickupPicker";
+import PaymentMethods from "./PaymentMethods";
 import { mustReviewDeliveryQuote, type DeliveryQuoteConfirmation } from "../../lib/paymentSessionPolicy";
 import { rememberPaymentReturnContext } from "../../lib/paymentReturnContext";
 import {
@@ -257,15 +259,12 @@ export default function CheckoutClient() {
   const [yandexQuoteError, setYandexQuoteError] = useState<{
     stationId: string; geoId: number; items: typeof cartItems;
   } | null>(null);
-  const [yandexPvzSearchQuery, setYandexPvzSearchQuery] = useState("");
-  const [isYandexPvzPickerOpen, setIsYandexPvzPickerOpen] = useState(false);
 
   // PVZ state
   const [pvzList, setPvzList] = useState<CdekDeliveryPoint[]>([]);
   const [isLoadingPvz, setIsLoadingPvz] = useState(false);
   const [selectedPvz, setSelectedPvz] = useState<CdekDeliveryPoint | null>(null);
-  const [pvzSearchQuery, setPvzSearchQuery] = useState("");
-  const [isPvzPickerOpen, setIsPvzPickerOpen] = useState(false);
+  const [pvzFailed, setPvzFailed] = useState(false);
 
 
   // Pickup Store state
@@ -349,6 +348,7 @@ export default function CheckoutClient() {
   if (cdekLookup.cdekCityCode !== cdekCityCode || cdekLookup.deliveryType !== deliveryType ||
       cdekLookup.shippingOptions !== shippingOptions) {
     setCdekLookup({ cdekCityCode, deliveryType, shippingOptions });
+    setPvzFailed(false);
     setPvzList([]);
     setSelectedPvz(null);
     setIsLoadingPvz(deliveryType === "cdek-pvz" && cdekCityCode !== null &&
@@ -426,11 +426,11 @@ export default function CheckoutClient() {
       .then((points) => {
         if (!active) return;
         setPvzList(points);
-        setSelectedPvz(points[0] ?? null);
       })
       .catch((error: unknown) => {
         if (!active) return;
         console.warn("Failed to fetch PVZ", error);
+        setPvzFailed(true);
         setPvzList([]);
         setSelectedPvz(null);
       })
@@ -480,7 +480,6 @@ export default function CheckoutClient() {
     setCitySuggestions([]);
     setPvzList([]);
     setSelectedPvz(null);
-    setIsPvzPickerOpen(false);
     if (errors.city) {
       setErrors((prev) => ({ ...prev, city: "" }));
     }
@@ -541,7 +540,6 @@ export default function CheckoutClient() {
     setForm((prev) => ({ ...prev, city: city.city }));
     invalidateOwnCourierAvailability();
     setShowCityDropdown(false);
-    setIsPvzPickerOpen(true);
     setSelectedPvz(null);
     setErrors((prev) => ({ ...prev, city: "" }));
   };
@@ -561,8 +559,6 @@ export default function CheckoutClient() {
     setSelectedYandexPvz(null);
     setYandexPvzFailed(false);
     setIsLoadingYandexPvz(false);
-    setIsYandexPvzPickerOpen(false);
-    setYandexPvzSearchQuery("");
     setErrors((prev) => ({ ...prev, yandexCity: "", yandexPvz: "" }));
 
     clearTimeout(yandexCitySearchTimeout.current ?? undefined);
@@ -593,7 +589,6 @@ export default function CheckoutClient() {
     setYandexCitySuggestions([]);
     setShowYandexCityDropdown(false);
     setYandexCitySearchFailed(false);
-    setIsYandexPvzPickerOpen(true);
     setYandexPvzList([]);
     setLoadedYandexGeoId(null);
     setSelectedYandexPvz(null);
@@ -644,28 +639,6 @@ export default function CheckoutClient() {
     }
     return () => { active = false; };
   }, [validYandexPvz?.id, yandexGeoId, cartItems, effectiveShippingOptionId, hasCartItems, getYandexDeliveryQuote]);
-
-  const filteredYandexPvz = yandexPvzList.filter((p) => {
-    const q = yandexPvzSearchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      p.location.address.toLowerCase().includes(q) ||
-      p.name.toLowerCase().includes(q) ||
-      p.id.toLowerCase().includes(q)
-    );
-  });
-
-  const filteredPvz = pvzList.filter((p) => {
-    const q = pvzSearchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      p.location.address.toLowerCase().includes(q) ||
-      (p.nearest_metro_station && p.nearest_metro_station.toLowerCase().includes(q)) ||
-      p.code.toLowerCase().includes(q) ||
-      p.name.toLowerCase().includes(q)
-    );
-  });
-
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -814,6 +787,7 @@ export default function CheckoutClient() {
       if (result.type === "redirect") {
         rememberPaymentReturnContext({
           cartId: result.cartId,
+          returnToken: result.returnToken,
           cartAccessToken: result.cartAccessToken,
           paymentConfirmed: false,
         });
@@ -1119,7 +1093,7 @@ export default function CheckoutClient() {
                 Для этой корзины сейчас нет доступных способов доставки. Попробуйте позже.
               </p>
             ) : (
-              <div className={styles.deliveryTabs} role="tablist">
+              <div className={styles.deliveryTabs} role="tablist" aria-label="Способ доставки" aria-orientation="vertical">
                 {availableDeliveryModes.map((mode) => (
                   <button
                     key={mode.type}
@@ -1239,103 +1213,27 @@ export default function CheckoutClient() {
                   {errors.yandexCity && <span className={styles.fieldError}>{errors.yandexCity}</span>}
                 </div>
 
-                {/* Selected PVZ Summary or PVZ Picker */}
-                {validYandexPvz && !isYandexPvzPickerOpen ? (
-                  <div className={styles.selectedPvzSummary}>
-                    <div className={styles.selectedPvzInfo}>
-                      <div className={styles.selectedPvzLabel}>Выбранный пункт Яндекс Маркет:</div>
-                      <strong>{validYandexPvz.name}</strong> ({validYandexPvz.location.address})
-                      <div className={styles.pvzMeta} style={{ marginTop: 4 }}>
-                        {validYandexPvz.isFittingAllowed && (
-                          <span className={`${styles.pvzBadge} ${styles.pvzBadgeFitting}`}>
-                            Примерка доступна
-                          </span>
-                        )}
-                        {validYandexPvz.phone && (
-                          <span className={styles.pvzHours}>{validYandexPvz.phone}</span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className={styles.changePvzBtn}
-                      onClick={() => setIsYandexPvzPickerOpen(true)}
-                    >
-                      Изменить
-                    </button>
-                  </div>
-                ) : (
-                  <div className={styles.pvzContainer}>
-                    <div className={styles.pvzHeader}>
-                      <input
-                        type="text"
-                        className={styles.pvzSearchInput}
-                        placeholder="Поиск по адресу или названию ПВЗ..."
-                        value={yandexPvzSearchQuery}
-                        onChange={(e) => setYandexPvzSearchQuery(e.target.value)}
-                      />
-                    </div>
-                    <div className={styles.pvzList}>
-                      {isLoadingYandexPvz ? (
-                        <div className={styles.pvzEmpty}>Загружаем пункты выдачи Яндекс Маркет…</div>
-                      ) : yandexPvzFailed ? (
-                        <div className={styles.pvzEmpty} role="alert">
-                          Не удалось загрузить пункты выдачи Яндекс Маркет. Попробуйте выбрать город ещё раз.
-                        </div>
-                      ) : yandexGeoId === null ? (
-                        <div className={styles.pvzEmpty}>Выберите город из списка, чтобы увидеть пункты выдачи.</div>
-                      ) : loadedYandexGeoId !== yandexGeoId || filteredYandexPvz.length === 0 ? (
-                        <div className={styles.pvzEmpty}>
-                          {yandexPvzList.length === 0 || loadedYandexGeoId !== yandexGeoId
-                            ? "В этом городе нет доступных пунктов выдачи Яндекс Маркет."
-                            : "Ничего не найдено по вашему запросу."}
-                        </div>
-                      ) : (
-                        filteredYandexPvz.map((pvz) => {
-                          const isSelected = selectedYandexPvz?.id === pvz.id;
-                          return (
-                            <div
-                              key={pvz.id}
-                              role="button"
-                              tabIndex={0}
-                              className={`${styles.pvzItem} ${isSelected ? styles.pvzItemActive : ""}`}
-                              onClick={() => {
-                                setSelectedYandexPvz(pvz);
-                                setIsYandexPvzPickerOpen(false);
-                                setErrors((prev) => ({ ...prev, yandexPvz: "" }));
-                              }}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  event.currentTarget.click();
-                                }
-                              }}
-                            >
-                              <div className={styles.pvzItemTop}>
-                                <span className={styles.pvzAddress}>{pvz.location.address}</span>
-                                <span
-                                  className={`${styles.pvzBadge} ${
-                                    pvz.type === "terminal" ? styles.pvzBadgePostamat : styles.pvzBadgeYandex
-                                  }`}
-                                >
-                                  {pvz.type === "terminal" ? "Постамат" : "ПВЗ Яндекс"}
-                                </span>
-                              </div>
-                              <div className={styles.pvzMeta}>
-                                <span>{pvz.name}</span>
-                                {pvz.isFittingAllowed && (
-                                  <span className={`${styles.pvzBadge} ${styles.pvzBadgeFitting}`}>
-                                    Примерка
-                                  </span>
-                                )}
-                                {pvz.phone && <span className={styles.pvzHours}>{pvz.phone}</span>}
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
+                {isLoadingYandexPvz ? (
+                  <p className={styles.pvzEmpty} role="status">Загружаем пункты выдачи Яндекс Маркет…</p>
+                ) : yandexPvzFailed ? (
+                  <p className={styles.pvzEmpty} role="alert">
+                    Не удалось загрузить пункты выдачи Яндекс Маркет. Попробуйте выбрать город ещё раз.
+                  </p>
+                ) : yandexGeoId !== null && loadedYandexGeoId === yandexGeoId && (
+                  yandexPvzList.length === 0 ? (
+                    <p className={styles.pvzEmpty}>В этом городе нет доступных пунктов выдачи Яндекс Маркет.</p>
+                  ) : (
+                    <PickupPicker
+                      key={yandexGeoId}
+                      carrier="Яндекс Маркет"
+                      points={yandexPvzList}
+                      selected={validYandexPvz}
+                      onSelect={(point) => {
+                        setSelectedYandexPvz(point);
+                        setErrors((prev) => ({ ...prev, yandexPvz: "", yandexQuote: "" }));
+                      }}
+                    />
+                  )
                 )}
                 {errors.yandexPvz && <span className={styles.fieldError}>{errors.yandexPvz}</span>}
                 {validYandexPvz && quotedYandexPrice === null && (yandexQuoteFailed || errors.yandexQuote) && (
@@ -1383,89 +1281,27 @@ export default function CheckoutClient() {
                   {errors.city && <span className={styles.fieldError}>{errors.city}</span>}
                 </div>
 
-                {/* Selected PVZ Summary or PVZ Picker */}
-                {selectedPvz && !isPvzPickerOpen ? (
-                  <div className={styles.selectedPvzSummary}>
-                    <div className={styles.selectedPvzInfo}>
-                      <div className={styles.selectedPvzLabel}>Выбранный пункт выдачи:</div>
-                      <strong>{selectedPvz.name}</strong> ({selectedPvz.location.address})
-                      <div className={styles.pvzMeta} style={{ marginTop: 4 }}>
-                        {selectedPvz.nearest_metro_station && (
-                          <span className={styles.pvzMetro}>
-                            <span className={styles.metroDot} />
-                            м. {selectedPvz.nearest_metro_station}
-                          </span>
-                        )}
-                        <span className={styles.pvzHours}>{selectedPvz.work_time}</span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className={styles.changePvzBtn}
-                      onClick={() => setIsPvzPickerOpen(true)}
-                    >
-                      Изменить
-                    </button>
-                  </div>
-                ) : (
-                  <div className={styles.pvzContainer}>
-                    <div className={styles.pvzHeader}>
-                      <input
-                        type="text"
-                        className={styles.pvzSearchInput}
-                        placeholder="Поиск по адресу, метро или коду ПВЗ..."
-                        value={pvzSearchQuery}
-                        onChange={(e) => setPvzSearchQuery(e.target.value)}
-                      />
-                    </div>
-                    <div className={styles.pvzList}>
-                      {isLoadingPvz ? (
-                        <div className={styles.pvzEmpty}>Загружаем пункты выдачи СДЭК…</div>
-                      ) : filteredPvz.length === 0 ? (
-                        <div className={styles.pvzEmpty}>
-                          {pvzList.length === 0
-                            ? "В этом городе нет доступных пунктов СДЭК. Выберите курьерскую доставку."
-                            : "Ничего не найдено по вашему запросу."}
-                        </div>
-                      ) : (
-                        filteredPvz.map((pvz) => {
-                          const isSelected = selectedPvz?.code === pvz.code;
-                          return (
-                            <div
-                              key={pvz.code}
-                              className={`${styles.pvzItem} ${isSelected ? styles.pvzItemActive : ""}`}
-                              onClick={() => {
-                                setSelectedPvz(pvz);
-                                setIsPvzPickerOpen(false);
-                                setErrors((prev) => ({ ...prev, pvz: "" }));
-                              }}
-                            >
-                              <div className={styles.pvzItemTop}>
-                                <span className={styles.pvzAddress}>{pvz.location.address}</span>
-                                <span
-                                  className={`${styles.pvzBadge} ${
-                                    pvz.type === "POSTAMAT" ? styles.pvzBadgePostamat : ""
-                                  }`}
-                                >
-                                  {pvz.type === "POSTAMAT" ? "Постамат" : "ПВЗ"}
-                                </span>
-                              </div>
-                              <div className={styles.pvzMeta}>
-                                {pvz.nearest_metro_station && (
-                                  <span className={styles.pvzMetro}>
-                                    <span className={styles.metroDot} />
-                                    м. {pvz.nearest_metro_station}
-                                  </span>
-                                )}
-                                <span className={styles.pvzHours}>{pvz.work_time}</span>
-                                {pvz.note && <span>· {pvz.note}</span>}
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
+                {isLoadingPvz ? (
+                  <p className={styles.pvzEmpty} role="status">Загружаем пункты выдачи СДЭК…</p>
+                ) : pvzFailed ? (
+                  <p className={styles.pvzEmpty} role="alert">
+                    Не удалось загрузить пункты выдачи СДЭК. Попробуйте выбрать город ещё раз.
+                  </p>
+                ) : cdekCityCode !== null && (
+                  pvzList.length === 0 ? (
+                    <p className={styles.pvzEmpty}>В этом городе нет доступных пунктов СДЭК. Выберите курьерскую доставку.</p>
+                  ) : (
+                    <PickupPicker
+                      key={cdekCityCode}
+                      carrier="СДЭК"
+                      points={pvzList}
+                      selected={selectedPvz}
+                      onSelect={(point) => {
+                        setSelectedPvz(point);
+                        setErrors((prev) => ({ ...prev, pvz: "" }));
+                      }}
+                    />
+                  )
                 )}
                 {errors.pvz && <span className={styles.fieldError}>{errors.pvz}</span>}
               </div>
@@ -1661,6 +1497,8 @@ export default function CheckoutClient() {
               </div>
             )}
 
+            {medusaPaymentProviderId === TBANK_PAYMENT_PROVIDER_ID && <PaymentMethods />}
+
             <div className={styles.formGroup}>
               <label className={styles.formLabel}>Комментарий к заказу</label>
               <textarea
@@ -1706,12 +1544,6 @@ export default function CheckoutClient() {
             </button>
             {submitMessage && <p className={styles.formNote} role="alert">{submitMessage}</p>}
 
-            <div className={styles.paymentTrustBlock}>
-              <p className={styles.paymentTrustMethods}>МИР · СБП · Visa · Mastercard</p>
-              <p className={styles.paymentTrustText}>
-                Безопасная онлайн-оплата через платёжный шлюз Т-Банка · 3D-Secure
-              </p>
-            </div>
           </form>
         </div>
       </fieldset>

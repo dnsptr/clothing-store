@@ -5,6 +5,7 @@ import styles from "../checkout.module.css";
 
 export const metadata = {
   title: "Статус оплаты | Mario Mikke",
+  referrer: "no-referrer",
   robots: { index: false, follow: false },
 };
 

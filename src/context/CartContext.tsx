@@ -78,7 +78,7 @@ export interface OwnCourierAvailabilityAddress {
 }
 
 type CheckoutCompletion =
-  | { type: "redirect"; paymentUrl: string; cartId: string; cartAccessToken: string }
+  | { type: "redirect"; paymentUrl: string; cartId: string; cartAccessToken: string; returnToken?: string }
   | { type: "order"; id: string; displayId?: number | null };
 
 type PreparedCheckoutPrice = { shippingTotal: number | null; total: number | null };
@@ -723,7 +723,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         currentCart.currency_code,
       );
       if (decision.kind === "redirect") {
-        return { type: "redirect", paymentUrl: decision.paymentUrl, cartId, cartAccessToken };
+        return { type: "redirect", paymentUrl: decision.paymentUrl, returnToken: decision.returnToken, cartId, cartAccessToken };
       }
       if (decision.kind === "reject") throw new Error(decision.message);
       paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal);
@@ -740,7 +740,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
       const decision = decideTbankSession([paymentSession], medusaPaymentProviderId, expectedTotal, currentCart.currency_code);
       if (decision.kind !== "redirect") throw new Error(decision.kind === "reject" ? decision.message : "Платёжная сессия отсутствует.");
-      return { type: "redirect", paymentUrl: decision.paymentUrl, cartId, cartAccessToken };
+      return { type: "redirect", paymentUrl: decision.paymentUrl, returnToken: decision.returnToken, cartId, cartAccessToken };
     }
 
     const response = await completeMedusaCart(cartId);

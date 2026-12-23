@@ -31,6 +31,22 @@ describe("CdekClient", () => {
     jest.useRealTimers();
   });
 
+  it("reads a waybill and rejects the status of a different CDEK shipment", async () => {
+    const entity = {
+      uuid: "shipment-1", cdek_number: "123456789",
+      statuses: [{ code: "ACCEPTED", name: "Принят", date_time: "2026-12-01T10:00:00+03:00" }],
+    };
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(Response.json({ access_token: "mock-token", expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json({ entity }))
+      .mockResolvedValueOnce(Response.json({ entity }));
+    const client = new CdekClient(TEST_OPTIONS);
+    await expect(client.getOrder("shipment-1")).resolves.toMatchObject({
+      uuid: "shipment-1", cdek_number: "123456789", status: "ACCEPTED",
+    });
+    await expect(client.getOrder("shipment-2")).rejects.toThrow(CdekApiError);
+  });
+
   it("obtains and caches OAuth token", async () => {
     let tokenRequests = 0;
     const userAgents: string[] = [];

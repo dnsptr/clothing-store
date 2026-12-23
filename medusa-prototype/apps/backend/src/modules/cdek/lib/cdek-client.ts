@@ -241,7 +241,8 @@ export class CdekClient {
 
   async getOrder(uuid: string): Promise<CdekOrderDetails> {
     const orderUuid = parseCarrierInput(identifierSchema, uuid, "order status");
-    const response = parseCarrierResponse(orderDetailsSchema, await this.request(`/orders/${orderUuid}`), "order status");
+    const response = parseCarrierResponse(orderDetailsSchema, await this.request(`/orders/${encodeURIComponent(orderUuid)}`), "order status");
+    if (response.entity.uuid !== orderUuid) throw new CdekApiError("CDEK returned a different shipment");
     const latestStatus = response.entity.statuses.at(-1);
     if (!latestStatus) throw new CdekApiError("CDEK order status response is invalid");
     return { uuid: response.entity.uuid, cdek_number: response.entity.cdek_number, status: latestStatus.code, status_name: latestStatus.name };

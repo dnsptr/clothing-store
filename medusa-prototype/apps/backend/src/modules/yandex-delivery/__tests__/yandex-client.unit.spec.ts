@@ -272,6 +272,7 @@ describe("YandexDeliveryClient", () => {
 
     expect(info.requestId).toBe("req_order_456");
     expect(info.status).toBe("CREATED");
+    await expect(client.getRequestInfo("req_other")).rejects.toThrow(YandexDeliveryApiError);
   });
 
   it("cancels an active delivery request", async () => {

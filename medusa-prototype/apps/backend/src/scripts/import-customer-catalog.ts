@@ -46,6 +46,7 @@ export default async function importCustomerCatalog({ container }: ExecArgs) {
     const colors = parseCustomerColors(row.colors)
     const categoryId = categoryIds.get(CATEGORY_DEFINITIONS[row.category].handle)
     if (!categoryId) throw new Error(`Category not found for ${row.article}`)
+    const packaging = physical[row.article as keyof typeof physical]
     const profile = {
       model: row.article,
       composition: row.composition ?? "",
@@ -68,6 +69,7 @@ export default async function importCustomerCatalog({ container }: ExecArgs) {
       categoryId,
       colors,
       profile,
+      packaging,
       options: [
         { title: "Размер", values: colors.length ? [CUSTOMER_CATALOG_SHARED.size] : [] },
         { title: "Цвет", values: colors },
@@ -76,6 +78,7 @@ export default async function importCustomerCatalog({ container }: ExecArgs) {
         title: `${CUSTOMER_CATALOG_SHARED.size} / ${color}`,
         sku: customerVariantSku(row.article, colorIndex),
         options: { "Размер": CUSTOMER_CATALOG_SHARED.size, "Цвет": color },
+        ...packaging,
         prices: row.price ? [{ currency_code: "rub", amount: row.price }] : [],
         manage_inventory: true,
         allow_backorder: false,
@@ -94,7 +97,7 @@ export default async function importCustomerCatalog({ container }: ExecArgs) {
 
   if (create.length) await createProductsWorkflow(container).run({ input: { products: create.map(product => ({
     title: `${product.row.name} ${product.row.article}`,
-    ...physical[product.row.article as keyof typeof physical],
+    ...product.packaging,
     handle: product.handle,
     status: ProductStatus.DRAFT,
     thumbnail: placeholderUrl,
@@ -119,7 +122,7 @@ export default async function importCustomerCatalog({ container }: ExecArgs) {
     await updateProductsWorkflow(container).run({ input: { products: [{
       id: existing.id,
       title: `${product.row.name} ${product.row.article}`,
-      ...physical[product.row.article as keyof typeof physical],
+      ...product.packaging,
       category_ids: [product.categoryId],
       shipping_profile_id: shippingProfileId,
       sales_channels: [{ id: channelId }],
@@ -138,10 +141,13 @@ export default async function importCustomerCatalog({ container }: ExecArgs) {
     }
     if (!optionsReady) continue
 
-    const existingBySku = new Map((existing.variants ?? []).flatMap(variant => variant?.sku ? [[variant.sku, variant]] : []))
+    const existingBySku = new Map<string, string>()
+    for (const variant of existing.variants ?? []) {
+      if (variant?.sku) existingBySku.set(variant.sku, variant.id)
+    }
     const variantsToCreate = product.variants.filter(variant => !existingBySku.has(variant.sku)).map(variant => ({ ...variant, product_id: existing.id }))
     const variantsToUpdate = product.variants.filter(variant => existingBySku.has(variant.sku)).map(variant => ({
-      id: existingBySku.get(variant.sku)!.id,
+      id: existingBySku.get(variant.sku)!,
       title: variant.title,
       ...(product.row.price ? { prices: variant.prices } : {}),
     }))

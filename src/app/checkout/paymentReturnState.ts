@@ -4,5 +4,6 @@ export type PaymentReturnState =
   | { readonly kind: "success" }
   | { readonly kind: "failed" }
   | { readonly kind: "timeout" }
+  | { readonly kind: "unavailable" }
   | { readonly kind: "order_delayed" }
   | { readonly kind: "unverified" };

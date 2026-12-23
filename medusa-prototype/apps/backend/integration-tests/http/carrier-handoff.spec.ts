@@ -14,6 +14,8 @@ import type { HandoffOrigin, HandoffRegistry } from "../../src/lib/carrier-hando
 import { CDEK_FULFILLMENT_PROVIDER_ID, YANDEX_FULFILLMENT_PROVIDER_ID } from "../../src/modules/cdek/shipping-options";
 import { CDEK_OPTION_PVZ } from "../../src/modules/cdek/provider-id";
 import { YANDEX_OPTION_PVZ } from "../../src/modules/yandex-delivery/provider-id";
+import configureShipping from "../../src/scripts/configure-shipping";
+import backfillCustomerPackaging from "../../src/scripts/backfill-customer-packaging";
 
 jest.setTimeout(300000);
 
@@ -174,6 +176,32 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
         expect(listed.data.locations).toEqual([{ id: location.id, name: location.name, has_address: true, registry }]);
       });
 
+      it("backfills only missing customer variant packaging on explicit apply", async () => {
+        const { container, query } = await warehouseFixture();
+        const { result: [profile] } = await createShippingProfilesWorkflow(container).run({ input: { data: [{ name: "Packaging fixture", type: "default" }] } });
+        const { result: [product] } = await createProductsWorkflow(container).run({ input: { products: [{
+          title: "Customer article 2015", handle: "mario-mikke-2015", shipping_profile_id: profile.id,
+          metadata: { import_source: "mario-mikke-customer-sheet" },
+          options: [{ title: "Color", values: ["Blue", "Black"] }],
+          variants: [
+            { title: "Blue", options: { Color: "Blue" } },
+            { title: "Black", options: { Color: "Black" }, ...measurements[0] },
+          ],
+        }] } });
+        const loadVariants = async () => (await query.graph({
+          entity: "product_variant", fields: ["title", "weight", "length", "width", "height"],
+          filters: { product_id: product.id },
+        })).data;
+        const before = await loadVariants();
+        await backfillCustomerPackaging({ container });
+        expect(await loadVariants()).toEqual(before);
+        await backfillCustomerPackaging({ container, args: ["apply"] });
+        expect(await loadVariants()).toEqual(expect.arrayContaining([
+          expect.objectContaining({ title: "Blue", weight: 1000, length: 35, width: 45, height: 8 }),
+          expect.objectContaining({ title: "Black", ...measurements[0] }),
+        ]));
+      });
+
       it.each(["cdek", "yandex"] as const)("books %s from the fresh staff-selected origin and preserves the paid order and immutable shipment snapshot", async (carrier) => {
         const transport = carrierTransport();
         try {
@@ -182,11 +210,6 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           const optionCode = carrier === "cdek" ? CDEK_OPTION_PVZ : YANDEX_OPTION_PVZ;
           const group = registry[carrier]!;
           const checkoutOrigin = originOf(carrier, group.points[0]);
-          const link = container.resolve(ContainerRegistrationKeys.LINK);
-          await link.create({
-            [Modules.STOCK_LOCATION]: { stock_location_id: location.id },
-            [Modules.FULFILLMENT]: { fulfillment_provider_id: providerId },
-          });
           const { result: [profile] } = await createShippingProfilesWorkflow(container).run({ input: { data: [{ name: "Carrier fixture", type: "default" }] } });
           const { data: [region] } = await query.graph({ entity: "region", fields: ["id"] });
           const { data: [channel] } = await query.graph({ entity: "sales_channel", fields: ["id"] });
@@ -204,15 +227,32 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
             entity: "product", fields: ["variants.id", "variants.inventory_items.inventory_item_id"], filters: { id: product.id },
           });
           const inventory = container.resolve<IInventoryService>(Modules.INVENTORY);
-          for (const variant of storedProduct.variants) await inventory.createInventoryLevels({
-            inventory_item_id: variant.inventory_items[0].inventory_item_id, location_id: location.id, stocked_quantity: 1,
-          });
-          const { result: [option] } = await createShippingOptionsWorkflow(container).run({ input: [{
-            name: `Fixture ${carrier} pickup`, price_type: "calculated", provider_id: providerId,
+          for (const variant of storedProduct.variants) {
+            const inventoryItemId = variant.inventory_items?.[0]?.inventory_item_id;
+            if (!inventoryItemId) throw new Error("Missing inventory item for the measured product");
+            await inventory.createInventoryLevels({ inventory_item_id: inventoryItemId, location_id: location.id, stocked_quantity: 1 });
+          }
+          const link = container.resolve(ContainerRegistrationKeys.LINK);
+          const { result: [legacy] } = await createShippingOptionsWorkflow(container).run({ input: [{
+            name: "MVP доставка по России", price_type: "flat", provider_id: "manual_manual",
             service_zone_id: set.service_zones[0].id, shipping_profile_id: profile.id,
-            type: { label: "Fixture pickup", description: "Isolated carrier transport", code: optionCode }, data: { id: optionCode },
-            rules: [{ attribute: "enabled_in_store", value: "true", operator: "eq" }, { attribute: "is_return", value: "false", operator: "eq" }],
+            type: { label: "Legacy fixture", description: "Removed storefront option", code: "mvp-ru" }, data: {},
+            prices: [{ currency_code: "rub", amount: 0 }],
+            rules: [{ attribute: "enabled_in_store", value: "true", operator: "eq" }],
           }] });
+          await configureShipping({ container, args: [location.id, profile.id] });
+          await configureShipping({ container, args: [location.id, profile.id] });
+          const { data: options } = await query.graph({
+            entity: "shipping_option",
+            fields: ["id", "provider_id", "price_type", "type.code", "rules.attribute", "rules.value"],
+            filters: { shipping_profile_id: profile.id },
+          });
+          const selected = options.filter(candidate => candidate.type?.code === optionCode);
+          expect(selected).toHaveLength(1);
+          const [option] = selected;
+          expect(option).toMatchObject({ provider_id: providerId, price_type: "calculated" });
+          expect(options.find(candidate => candidate.id === legacy.id)?.rules)
+            .toEqual(expect.arrayContaining([expect.objectContaining({ attribute: "enabled_in_store", value: "false" })]));
           const created = await api.post<CartResponse>("/store/carts", { region_id: region.id }, { headers: { "x-publishable-api-key": key.token } });
           const cartId = created.data.cart.id;
           const headers = { "x-publishable-api-key": key.token, "x-cart-access-token": created.data.cart_access_token };

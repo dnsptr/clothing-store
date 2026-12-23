@@ -2,122 +2,80 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getStoredCartId, useCart } from "@/context/CartContext";
-import { getMedusaPaymentStatus } from "@/lib/medusa";
-import { getPaymentReturnContext, rememberPaymentReturnContext } from "@/lib/paymentReturnContext";
+import { getMedusaPaymentStatus, getPaymentReturnStatus } from "@/lib/medusa";
+import { getPaymentReturnContext, recordPaymentConfirmation, type PaymentReturnContext } from "@/lib/paymentReturnContext";
 import { getPaymentPollConfig } from "./paymentPollConfig";
 import type { PaymentReturnState } from "./paymentReturnState";
 
-
-export function usePaymentReturnStatus(): PaymentReturnState {
+export function usePaymentReturnStatus() {
   const { clearCart } = useCart();
   const clearCartRef = useRef(clearCart);
-  const initialCartIdRef = useRef<string | null>(null);
-  const hasClearedCartRef = useRef(false);
-  const hasEverConfirmedPaymentRef = useRef(false);
+  const contextRef = useRef<PaymentReturnContext | null | undefined>(undefined);
   const [state, setState] = useState<PaymentReturnState>({ kind: "verifying" });
+  const [round, setRound] = useState(0);
 
   useEffect(() => {
     clearCartRef.current = clearCart;
   }, [clearCart]);
 
   useEffect(() => {
-    let isMounted = true;
-    const abortController = new AbortController();
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    const returnContext = getPaymentReturnContext();
-    initialCartIdRef.current = returnContext?.cartId ?? null;
-    hasEverConfirmedPaymentRef.current = returnContext?.paymentConfirmed ?? false;
-
-    if (window.location.search) {
-      window.history.replaceState(null, "", window.location.pathname);
-    }
-
-    let attempts = 0;
+    if (contextRef.current === undefined) contextRef.current = getPaymentReturnContext();
+    const context = contextRef.current;
+    const controller = new AbortController();
     const { intervalMs, maxAttempts } = getPaymentPollConfig();
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout>;
 
-    const finishAfterExhaustion = () => {
-      setState({ kind: hasEverConfirmedPaymentRef.current ? "order_delayed" : "timeout" });
-    };
-
-    const scheduleNextPoll = () => {
-      timerId = setTimeout(pollStatus, intervalMs);
-    };
-
-    async function pollStatus(): Promise<void> {
-      if (!isMounted) return;
-
-      const verifiedCartId = initialCartIdRef.current;
-      if (!verifiedCartId || !returnContext) {
+    async function poll() {
+      if (!context) {
         setState({ kind: "unverified" });
         return;
       }
-
-      attempts += 1;
-
+      attempts++;
       try {
-        const result = await getMedusaPaymentStatus(verifiedCartId, abortController.signal, returnContext.cartAccessToken);
-        if (!isMounted) return;
-
-        if (result === null) {
-          setState({ kind: hasEverConfirmedPaymentRef.current ? "order_delayed" : "unverified" });
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+        const result = context.kind === "attempt"
+          ? await getPaymentReturnStatus(context.token, signal)
+          : await getMedusaPaymentStatus(context.cartId, signal, context.cartAccessToken);
+        if (controller.signal.aborted) return;
+        if (!result) {
+          setState({ kind: context.paymentConfirmed ? "order_delayed" : "unavailable" });
           return;
         }
-
         if (result.payment === "confirmed") {
-          hasEverConfirmedPaymentRef.current = true;
-          rememberPaymentReturnContext({ ...returnContext, paymentConfirmed: true });
+          if (!context.paymentConfirmed) recordPaymentConfirmation(context);
           if (result.order === "ready") {
             setState({ kind: "success" });
-            if (!hasClearedCartRef.current) {
-              hasClearedCartRef.current = true;
-              if (getStoredCartId() === verifiedCartId) {
-                clearCartRef.current();
-              }
-            }
+            if (context.cartId && getStoredCartId() === context.cartId) clearCartRef.current();
             return;
           }
-
-          setState({ kind: "order_processing" });
-          if (attempts >= maxAttempts) {
-            setState({ kind: "order_delayed" });
-            return;
-          }
-          scheduleNextPoll();
+        } else if (result.payment === "failed") {
+          setState({ kind: context.paymentConfirmed ? "order_delayed" : "failed" });
           return;
         }
-
-        if (result.payment === "failed") {
-          setState({ kind: hasEverConfirmedPaymentRef.current ? "order_delayed" : "failed" });
-          return;
-        }
-
-        setState({ kind: hasEverConfirmedPaymentRef.current ? "order_processing" : "verifying" });
-        if (attempts >= maxAttempts) {
-          finishAfterExhaustion();
-          return;
-        }
-        scheduleNextPoll();
-      } catch (error) {
-        if (!isMounted || abortController.signal.aborted) return;
-        if (process.env.NODE_ENV !== "production") {
-          console.warn("[PaymentReturn] Status poll error:", error);
-        }
-        if (attempts >= maxAttempts) {
-          finishAfterExhaustion();
-          return;
-        }
-        scheduleNextPoll();
+        setState({ kind: context.paymentConfirmed ? "order_processing" : "verifying" });
+      } catch {
+        if (controller.signal.aborted) return;
+        // Transport errors cannot establish a failed payment.
       }
+      if (attempts >= maxAttempts) {
+        setState({ kind: context.paymentConfirmed ? "order_delayed" : "timeout" });
+        return;
+      }
+      timer = setTimeout(poll, intervalMs);
     }
 
-    void pollStatus();
-
+    void poll();
     return () => {
-      isMounted = false;
-      abortController.abort();
-      if (timerId !== null) clearTimeout(timerId);
+      controller.abort();
+      clearTimeout(timer);
     };
-  }, []);
+  }, [round]);
 
-  return state;
+  function recheck() {
+    setState({ kind: contextRef.current?.paymentConfirmed ? "order_processing" : "verifying" });
+    setRound((previous) => previous + 1);
+  }
+
+  return { state, recheck };
 }

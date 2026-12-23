@@ -72,7 +72,7 @@ test.describe("Payment-session replay safety", () => {
 
     // When: the first tab receives the network failure and the shopper retries in another tab.
     await page.getByRole("button", { name: "Подтвердить заказ" }).click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.locator("form").getByRole("alert")).toBeVisible();
 
     const retryPage = await context.newPage();
     await retryPage.route(APPROVED_BANK_ROUTE, (route) => route.fulfill({ status: 200, body: "Bank form" }));

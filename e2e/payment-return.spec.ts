@@ -8,7 +8,7 @@ import {
   setPaymentStatusOverride,
   resetFixture,
 } from "./fixtures/payment-return";
-import { FIXTURE_CART_ACCESS_TOKEN } from "./fixtures/store-api-fixture";
+import { BANK_PAYMENT_URL, FIXTURE_CART_ACCESS_TOKEN } from "./fixtures/store-api-fixture";
 
 const APP_URL = process.env.PAYMENT_APP_URL ?? DEFAULT_APP_URL;
 const FIXTURE_URL = process.env.PAYMENT_FIXTURE_URL ?? DEFAULT_FIXTURE_URL;
@@ -18,6 +18,97 @@ const HELD_CART_HYDRATION_ATTRIBUTE = "data-e2e-held-cart-hydration";
 test.describe("Payment Return UI", () => {
   test.beforeEach(async ({ request }) => {
     await resetFixture(request, FIXTURE_URL);
+  });
+
+  test("a return from a different device checks only the linked attempt, including after reload", async ({ page }) => {
+    const token = "R".repeat(132);
+    const reads: unknown[] = [];
+    await page.route("**/store/payment-return", async (route) => {
+      const request = route.request();
+      reads.push([request.method(), request.postDataJSON(), request.headers()["x-cart-access-token"]]);
+      await route.fulfill({ json: { payment: "confirmed", order: "ready" } });
+    });
+    await page.goto(`${APP_URL}/checkout/fail?mm_return=${token}&Status=REJECTED`);
+    const success = page.getByRole("heading", { name: /Оплата прошла успешно/ });
+    await expect(success).toBeVisible();
+    await expect(page).toHaveURL(`${APP_URL}/checkout/fail`);
+    const before = reads.length;
+    expect(before).toBeGreaterThan(0);
+    await page.reload();
+    await expect(success).toBeVisible();
+    expect(reads.length).toBeGreaterThan(before);
+    for (const read of reads) expect(read).toEqual(["POST", { token }, undefined]);
+    await page.goto(`${APP_URL}/checkout/success`);
+    await expect(page.getByRole("heading", { name: /Статус платежа не подтверждён/ })).toBeVisible();
+  });
+
+  test("timeout offers status recheck without a second payment or clearing a different cart", async ({ page }) => {
+    await seedCart(page, RETURN_CARTS.ready);
+    const token = "P".repeat(132);
+    let confirmed = false;
+    const unexpected: string[] = [];
+    page.on("request", (req) => {
+      if (/\/store\/(payment-collections|payment-status|carts\/[^/]+\/complete)/.test(req.url())) unexpected.push(req.url());
+    });
+    await page.route("**/store/payment-return", (route) => route.fulfill({
+      json: confirmed ? { payment: "confirmed", order: "ready" } : { payment: "pending", order: "pending" },
+    }));
+    await page.goto(`${APP_URL}/checkout/success?mm_return=${token}`);
+    await expect(page.getByRole("heading", { name: "Ожидаем подтверждения оплаты" })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole("link", { name: "Вернуться к оформлению" })).not.toBeVisible();
+    confirmed = true;
+    await page.getByRole("button", { name: "Проверить статус" }).click();
+    await expect(page.getByRole("heading", { name: /Оплата прошла успешно/ })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("clothing-store-medusa-cart"))).toBe(RETURN_CARTS.ready);
+    expect(unexpected).toEqual([]);
+  });
+
+  test("bad return credentials never fall back to a previously paid cart", async ({ page }) => {
+    await seedCart(page, RETURN_CARTS.ready);
+    const token = "D".repeat(132);
+    const cartReads: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/store/payment-status/")) cartReads.push(req.url());
+    });
+    await page.route("**/store/payment-return", (route) => route.fulfill({ status: 404 }));
+    for (const param of ["", "invalid", token, token + "&mm_return=" + token]) {
+      await page.goto(`${APP_URL}/checkout/success?mm_return=${param}&Success=true`);
+      await expect(page.getByRole("heading", { name: /Статус платежа не подтверждён/ })).toBeVisible();
+      await expect(page).toHaveURL(`${APP_URL}/checkout/success`);
+    }
+    expect(cartReads).toEqual([]);
+  });
+
+  test("matching bank token clears only the originating cart, even if the status arrives late", async ({ page }) => {
+    await seedCart(page, RETURN_CARTS.pending);
+    const token = "C".repeat(132);
+    await page.route("**/store/payment-collections/*/payment-sessions", async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.payment_collection.payment_sessions[0].data.returnToken = token;
+      await route.fulfill({ response, json });
+    });
+    await page.route(BANK_PAYMENT_URL, (route) => route.fulfill({
+      status: 302, headers: { location: `${APP_URL}/checkout/success?mm_return=${token}` },
+    }));
+    let ready = false;
+    await page.route("**/store/payment-return", (route) => route.fulfill({
+      json: { payment: "confirmed", order: ready ? "ready" : "pending" },
+    }));
+    await page.goto(`${APP_URL}/checkout`);
+    await page.locator('input[name="firstName"]').fill("Анна");
+    await page.locator('input[name="lastName"]').fill("Иванова");
+    await page.locator('input[name="email"]').fill("anna@example.test");
+    await page.locator('input[name="phone"]').fill("+79990000000");
+    await page.locator('input[type="checkbox"]').check();
+    await page.getByRole("button", { name: "Подтвердить заказ" }).click();
+    await expect(page.getByRole("heading", { name: "Оплата принята, заказ формируется" })).toBeVisible({ timeout: 15000 });
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("clothing-store-payment-return") || "null")))
+      .toEqual({ cartId: RETURN_CARTS.pending, returnToken: token });
+    ready = true;
+    await page.getByRole("button", { name: "Проверить статус" }).click();
+    await expect(page.getByRole("heading", { name: /Оплата прошла успешно/ })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("clothing-store-medusa-cart"))).toBeNull();
   });
 
   test("forged parameters on /checkout/success do not produce a paid state without backend confirmation", async ({
@@ -224,15 +315,13 @@ test.describe("Payment Return UI", () => {
     ).toBeVisible();
 
     await expect(
-      page.getByText(
-        "Не удалось проверить статус оплаты. Если средства были списаны, заказ будет обработан автоматически.",
-      ),
+      page.getByText(/Если деньги списаны, не платите повторно/),
     ).toBeVisible();
 
     // And: safe navigation options
     await expect(
       page.getByRole("link", { name: "Вернуться к оформлению" }),
-    ).toBeVisible();
+    ).not.toBeVisible();
     await expect(
       page.getByRole("link", { name: "Перейти в каталог" }),
     ).toBeVisible();
@@ -252,7 +341,7 @@ test.describe("Payment Return UI", () => {
     ).toBeVisible({ timeout: 10_000 });
 
     await expect(
-      page.getByRole("link", { name: "Вернуться к оформлению" }),
+      page.getByRole("button", { name: "Проверить статус" }),
     ).toBeVisible();
   });
 

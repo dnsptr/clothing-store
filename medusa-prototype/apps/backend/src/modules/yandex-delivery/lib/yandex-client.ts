@@ -364,7 +364,9 @@ export class YandexDeliveryClient {
     const response = await this.request(`/request/info?request_id=${encodeURIComponent(requestId)}`, {
       method: "GET",
     });
-    return parseUpstream(requestInfoResponseSchema, response, "request info");
+    const info = parseUpstream(requestInfoResponseSchema, response, "request info");
+    if (info.requestId !== requestId) throw new YandexDeliveryApiError("Yandex returned a different shipment");
+    return info;
   }
 
   /**

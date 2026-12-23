@@ -1,3 +1,4 @@
+import { requiredField } from "./required-field";
 import { setTimeout as delay } from "node:timers/promises";
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import { ContainerRegistrationKeys, generateJwtToken, Modules, ProductStatus } from "@medusajs/framework/utils";
@@ -189,7 +190,7 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
         const { data: [stockLocation] } = await query.graph({ entity: "stock_location", fields: ["id"] });
         const inventory = container.resolve<IInventoryService>(Modules.INVENTORY);
         await inventory.createInventoryLevels({
-          inventory_item_id: storedProduct.variants[0].inventory_items[0].inventory_item_id,
+          inventory_item_id: requiredField(storedProduct.variants[0].inventory_items?.[0]?.inventory_item_id, "variant inventory item"),
           location_id: stockLocation.id, stocked_quantity: 1,
         });
 
@@ -403,9 +404,12 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
             entity: "order", fields: ["id", "display_id", "currency_code", "email", "shipping_address.*",
               "items.*", "items.variant.*"], filters: { id: orders[0].order_id },
           });
-          const carrierItems = carrierOrder.items.map((item: { id: string; quantity: number }) => ({
-            line_item_id: item.id, quantity: item.quantity,
-          }));
+          const carrierItems = requiredField(carrierOrder.items, "order items").map((row) => {
+            const item = requiredField(row, "carrier item");
+            return {
+              line_item_id: item.id, quantity: item.quantity,
+            };
+          });
           const cdekPackages = buildCdekPackages(carrierItems, carrierOrder);
           validateCdekPackages({ validated_packages: cdekManifest }, cdekPackages);
           expect(cdekPackages).toEqual(cdekManifest);
@@ -444,7 +448,7 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
             filters: { id: orders[0].order_id },
           });
           expect(fulfilledOrders[0].fulfillments).toHaveLength(1);
-          expect(fulfilledOrders[0].fulfillments[0].items[0].quantity).toBe(1);
+          expect(fulfilledOrders[0].fulfillments?.[0]?.items?.[0]?.quantity).toBe(1);
           const deniedSession = await api.post(`/store/payment-collections/${paymentCollectionId}/payment-sessions`, {
             provider_id: "pp_tbank_tbank",
           }, { headers: foreignHeaders, validateStatus: () => true });

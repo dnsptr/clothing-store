@@ -123,6 +123,11 @@ describe("CDEK public route security boundaries", () => {
     expect(points).toHaveBeenCalledWith(44);
     expect(response.body).toMatchObject({ pvz: expect.any(Array) });
     expect((response.body as { pvz: unknown[] }).pvz).toHaveLength(25);
+
+    const city = createResponse();
+    await getPvz(request({ query: { city_code: "44" }, ip: "203.0.113.26" }), city);
+    expect(city.body).toMatchObject({ pvz: expect.arrayContaining([expect.objectContaining({ code: "PVZ-149" })]) });
+    expect(points).toHaveBeenCalledTimes(1);
   });
 
   it.each([

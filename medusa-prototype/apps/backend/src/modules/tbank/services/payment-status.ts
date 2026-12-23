@@ -41,6 +41,7 @@ function field(row: Record<string, unknown>, name: string): string | undefined {
 export async function readPaymentStatus(
   dependencies: PaymentStatusDependencies,
   cartId: string,
+  onlySessionId?: string,
 ): Promise<PaymentStatusResult> {
   const cartLinks = await dependencies.query.graph({
     entity: "cart_payment_collection",
@@ -61,6 +62,7 @@ export async function readPaymentStatus(
       filters: { payment_collection_id: paymentCollectionId },
     });
     return result.data.filter((row) =>
+      (onlySessionId === undefined || field(row, "id") === onlySessionId) &&
       field(row, "payment_collection_id") === paymentCollectionId &&
       field(row, "provider_id") === TBANK_PAYMENT_PROVIDER_ID,
     );

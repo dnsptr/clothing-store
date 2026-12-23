@@ -66,6 +66,7 @@ for (const row of rows) {
   const preview = publish || product.metadata?.storefront_preview === true;
   const untracked = !preview && product.metadata?.catalog_inventory_mode === "untracked_until_1c";
   const colors = parseCustomerColors(row.colors);
+  const dimensions = physical.get(row.article);
   const oldOptions = new Map(product.options.map(o=>[o.title,o]));
   for (const [title,desired] of [["Размер",["ONE SIZE"]],["Цвет",colors]]) {
     const option = oldOptions.get(title);
@@ -80,12 +81,10 @@ for (const row of rows) {
     const existing=oldVariants.get(sku);
     const variant = {title:`ONE SIZE / ${color}`,manage_inventory:preview?true:untracked?false:existing?.manage_inventory??true,allow_backorder:preview?false:existing?.allow_backorder??false,prices:[...(existing?.prices ?? []).filter(p=>p.currency_code!=="rub").map(p=>({currency_code:p.currency_code,amount:p.amount})),{currency_code:"rub",amount:row.price}]};
     if (existing) update.push({id:existing.id,...variant});
-    else create.push({...variant,sku,options:{Размер:"ONE SIZE",Цвет:color}});
+    else create.push({...variant,...dimensions,sku,options:{Размер:"ONE SIZE",Цвет:color}});
   }
   await request(`/admin/products/${product.id}/variants/batch`, { create, update });
   const images=photos.get(row.article.split("-")[0]) ?? [`${base}/static/catalog/2026-11/placeholder.webp`];
-  const physicalData=physical.get(row.article);
-  const dimensions={weight:physicalData.weight,length:physicalData.length,width:physicalData.width,height:physicalData.height};
   const cardigan=row.name.includes("Кардиган");
   const collection=collections.get(row.category==="skirts"?"skirts":cardigan?"cardigans":"everyday-knitwear");
   const profile={...(product.metadata?.catalog_profile??{}),model:row.article,composition:row.composition??"",country:shared.country,manufacturer:shared.manufacturer,manufacturer_address:row.manufacturerAddress,care:shared.care,brand:shared.brand,no_lining:true,lining:"",conformity_document:row.conformityDocument??""};

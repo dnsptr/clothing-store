@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
-export const BANK_PAYMENT_URL = "https://securepay.tinkoff.ru/payment/payses_baseline";
+export const BANK_PAYMENT_URL = "https://pay.linksecurepayment.com/payment/payses_baseline";
 export const DEFAULT_FIXTURE_URL = "http://127.0.0.1:4174";
 
 export const FIXTURE_CART_ACCESS_TOKEN = "a".repeat(64);
@@ -306,6 +306,14 @@ export async function startStoreApiFixture(port: number): Promise<StoreApiFixtur
       return;
     }
 
+    if (method === "GET" && /^\/store\/carts\/[^/]+\/stock-availability$/.test(requestUrl.pathname)) {
+      if (request.headers["x-cart-access-token"] !== FIXTURE_CART_ACCESS_TOKEN) {
+        sendJson(response, 404, { error: "cart_not_found" });
+        return;
+      }
+      sendJson(response, 200, { state: paymentSessions.length ? "existing_attempt" : "available" });
+      return;
+    }
     if (
       requestUrl.pathname.startsWith("/store/carts/") &&
       !requestUrl.pathname.includes("/shipping-methods") &&
