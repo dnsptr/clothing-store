@@ -5,7 +5,9 @@
 !package-lock.json
 !vendor/
 !vendor/picomatch/
+!vendor/cron-compat/
 !vendor/picomatch/**
+!vendor/cron-compat/**
 !apps/
 !apps/backend/
 !apps/backend/package.json

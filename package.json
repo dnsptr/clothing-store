@@ -46,7 +46,8 @@
   "overrides": {
     "picomatch": "file:medusa-prototype/vendor/picomatch",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.5"
-    }
+      "minimatch": "11.0.22"
+    },
+    "cross-spawn@7": "7.1.2"
   }
 }

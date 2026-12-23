@@ -1566,6 +1566,19 @@ The bounded consumer regression runs from the repository root:
 `PICOMATCH_TEST_ROOT=medusa-prototype`. A successful trusted CI build and
 the isolated Admin rehearsal remain release requirements.
 
+## Scheduler dependencies
+
+BullMQ 5.13 and node-schedule 2 still call the v4 `parseExpression` function.
+The latter also loads `cron-parser/lib/date` and compares its instances.
+`vendor/cron-compat` forwards both entry points to the same pinned v5 parser.
+The npm override applies only to v4 requests. Medusa's own v5 consumers use
+the upstream package directly. Keep the adapter in the Docker build context
+and in the runtime image, since npm links it from `node_modules`.
+
+When upgrading these consumers, run `scheduler-compat.unit.spec.ts` with
+the backend unit suite. Remove the adapter and the matching Docker copies
+once both consumers support the upstream API directly.
+
 ## Upgrading older databases and complete rollback inputs
 
 Rehearse upgrades on a protected copy of the current database, not only an empty
