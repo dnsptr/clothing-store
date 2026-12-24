@@ -30,6 +30,17 @@ import { requireCheckoutAccess, requireInlineCartAddresses } from "./store/check
 import { requireUnchangedPaymentCart } from "./store/payment-cart-guard";
 import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSaleablePayment } from "./store/onec-sale-guard";
 import { accountEmailErrorHandler, rejectNativeCustomerRegistration } from "./store/account-email/http";
+import { actions as returnActions } from "../lib/return-case";
+
+const readRefund = authorize([
+  { resource: "payment", operation: PolicyOperation.read },
+  { resource: "refund", operation: PolicyOperation.read },
+]);
+const authorizeSettlement = async (...args: Parameters<typeof readRefund>) => {
+  const [req, , next] = args;
+  if ((req.validatedBody as { action?: string })?.action === "settle") return readRefund(...args);
+  next();
+};
 
 const requirePaidPickup: typeof requirePaidOrderForFulfillment = async (req, res, next) => {
   if ((req.validatedBody as { action?: string })?.action === "pickup-ready") {
@@ -154,6 +165,20 @@ export default defineMiddlewares({
       method: "POST",
       middlewares: [authorize([{ resource: "stock_location", operation: PolicyOperation.update }]), validateAndTransformBody(UpdateHandoffRegistrySchema)],
     },
+    { matcher: "/store/customer-returns", middlewares: [authenticate("customer", ["session", "bearer"])] },
+    // The native guest endpoint can complete a return immediately. Physical receipt belongs to staff.
+    { matcher: "/store/returns", method: "POST", middlewares: [(_req, res) => {
+      res.status(403).json({ message: "Оформите заявку в разделе «Мои заказы» или свяжитесь с магазином." });
+    }] },
+    { matcher: "/admin/customer-returns", method: "GET", middlewares: [
+      authenticate("user", ["session", "bearer"]), authorize([{ resource: "order", operation: PolicyOperation.read }]),
+    ] },
+    { matcher: "/admin/customer-returns/:id", method: "POST", middlewares: [
+      authenticate("user", ["session", "bearer"]),
+      authorize([{ resource: "order", operation: PolicyOperation.read }, { resource: "order", operation: PolicyOperation.update }]),
+      validateAndTransformBody(returnActions),
+      authorizeSettlement,
+    ] },
     { matcher: "/store/order-link", method: "POST", middlewares: [requireCheckoutAccess] },
     { matcher: "/store/customer-shipments", method: "GET", middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/carts", method: "POST", middlewares: [requireInlineCartAddresses, requireOnecSaleableAddition] },

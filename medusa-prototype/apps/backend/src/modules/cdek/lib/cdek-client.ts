@@ -2,7 +2,6 @@ import { z } from "@medusajs/framework/zod";
 
 import type { CdekProviderOptions } from "../config";
 import {
-  CDEK_TARIFF_COURIER,
   CDEK_TARIFF_PVZ,
 } from "../provider-id";
 import {
@@ -19,7 +18,6 @@ import {
   packageSchema,
   supportedTariffCodeSchema,
   tariffResponseSchema,
-  textSchema,
   tokenResponseSchema,
 } from "./cdek-schemas";
 import type {
@@ -261,6 +259,23 @@ export class CdekClient {
     return { uuid: response.entity.uuid, cdek_number: response.entity.cdek_number,
       status: current.code, status_name: current.name, status_at: current.date_time,
       cancellation_pending: response.requests?.some((r) => r.type === "DELETE" && r.state === "ACCEPTED") };
+  }
+
+  async registerCustomerReturn(uuid: string, tariff: number): Promise<string> {
+    const original = parseCarrierInput(shipmentIdSchema, uuid, "customer return");
+    const tariff_code = parseCarrierInput(z.number().int().positive(), tariff, "return tariff");
+    const result = parseCarrierResponse(orderResponseSchema, await this.request(`/orders/${original}/clientReturn`, {
+      method: "POST", body: JSON.stringify({ tariff_code }),
+    }), "customer return");
+    if (result.requests.some(r => !["ACCEPTED", "SUCCESSFUL"].includes(r.state) ||
+      (Array.isArray(r.errors) && r.errors.length))) throw new CdekApiError("CDEK rejected return");
+    const related = z.array(z.object({ type: z.string(), uuid: shipmentIdSchema })).optional().parse(result.related_entities);
+    const returns = related?.filter(item => item.type === "return_order" && item.uuid !== original) ?? [];
+    if (returns.length > 1 || (result.entity.uuid === original && !returns.length) ||
+      (result.entity.uuid !== original && returns.length && returns[0].uuid !== result.entity.uuid)) {
+      throw new CdekApiError("Ambiguous return identity");
+    }
+    return parseCarrierResponse(shipmentIdSchema, result.entity.uuid === original ? returns[0].uuid : result.entity.uuid, "return order");
   }
 
   async cancelOrder(uuid: string): Promise<void> {

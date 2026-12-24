@@ -27,6 +27,18 @@ function service(responses, settings = env) {
   return {api,calls};
 }
 
+test('returns use the session and only forward the selected items, reason and method',async()=>{
+  const {api,calls}=service([{body:{available:[],cases:[]}},{body:{request:{id:'rma_1'}}},{status:409,body:{}}]);
+  await assert.rejects(api.returns('token','order_1&override=true'),e=>e.status===404);
+  await api.returns('token','order_1');
+  const input={key:'once',method:'store',items:[{id:'item_1',quantity:1,reason:'fit',price:1}],customer_id:'other',status:'refunded'};
+  await api.returns('token','order_1',input);
+  assert.equal(calls[0].url,'https://api.test/store/customer-returns?order_id=order_1');
+  assert.equal(calls[1].options.headers.Authorization,'Bearer token');
+  assert.deepEqual(JSON.parse(calls[1].options.body),{order_id:'order_1',key:'once',method:'store',items:[{id:'item_1',quantity:1,reason:'fit'}]});
+  await assert.rejects(api.returns('token','order_1',input),e=>e.status===409);
+});
+
 test('registration validates consent, matching passwords and name before contacting Medusa',async()=>{
   for(const input of [{...signup,consent:false},{...signup,password_confirmation:'different'},{...signup,password:'short',password_confirmation:'short'},{...signup,first_name:''}]) {
     const {api,calls}=service([]);

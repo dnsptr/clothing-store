@@ -153,8 +153,61 @@ describeTbank("T-Bank native refunds with PostgreSQL and an isolated bank", () =
         await fiscal("offline-income", total);
         await waitForPreview((value) => value.closing_available);
       }
-      return { query, inventory, paymentId, orderId, state, total, locationId: location.id, shippingId: shipping.id, headers: adminHeaders, preview, waitForPreview, fiscal };
+      return { query, inventory, paymentId, orderId, state, total, locationId: location.id, shippingId: shipping.id, headers: adminHeaders, preview, waitForPreview, fiscal, publicHeaders };
     }
+
+    it("reserves delivered return lines once and links only the settled bank operation", async () => {
+      const f = await fixture();
+      const container = getContainer();
+      const { data: [order] } = await f.query.graph({ entity: "order", fields: ["id", "customer_id", "items.id"], filters: { id: f.orderId } });
+      const config = container.resolve<ConfigModule>(ContainerRegistrationKeys.CONFIG_MODULE);
+      const auth = (actor_id: string) => ({ ...f.publicHeaders, authorization: "Bearer " + generateJwtToken({
+        actor_id, actor_type: "customer", auth_identity_id: "fixture-return",
+      }, { secret: config.projectConfig.http.jwtSecret, expiresIn: "5m" }) });
+      const headers = auth(order.customer_id!);
+      const path = "/store/customer-returns";
+      const url = path + "?order_id=" + f.orderId;
+      const item = { id: order.items![0]!.id, quantity: 1 };
+      const body = { order_id: f.orderId, key: "bbab462f-f6eb-494e-8ec2-67808dc6eab7", method: "store", items: [{ ...item, reason: "size" }] };
+      expect((await api.get(url, { headers: f.publicHeaders, validateStatus: () => true })).status).toBe(401);
+      expect((await api.get(url, { headers: auth("cus_other"), validateStatus: () => true })).status).toBe(404);
+      expect((await api.post(path, body, { headers, validateStatus: () => true })).status).toBe(409);
+      const orders = container.resolve(Modules.ORDER);
+      await orders.registerFulfillment({ order_id: f.orderId, items: [item] });
+      await orders.registerDelivery({ order_id: f.orderId, items: [item] });
+      expect((await api.get(url, { headers })).data.available).toEqual([item]);
+      const postCase = (data: object) => api.post(path, data, { headers, validateStatus: () => true });
+      expect((await postCase({ ...body, items: [...body.items, ...body.items] })).status).toBe(409);
+      expect((await api.post("/store/returns", { order_id: f.orderId, items: [item], receive_now: true, return_shipping: { option_id: "fixture" } },
+        { headers: f.publicHeaders, validateStatus: () => true })).status).toBe(403);
+      const [a, b] = await Promise.all([1, 2].map(() => api.post(path, body, { headers })));
+      expect(a.data.request.id).toBe(b.data.request.id);
+      expect((await postCase({ ...body, method: "cdek" })).status).toBe(409);
+      expect((await api.post(path, { ...body, key: "bbab462f-f6eb-494e-8ec2-67808dc6eab8" }, { headers, validateStatus: () => true })).status).toBe(409);
+      const journal = "/admin/customer-returns";
+      expect((await api.get(journal, { headers: f.headers })).data.cases).toHaveLength(1);
+      const change = (data: object) => api.post(journal + "/" + a.data.request.id, data, { headers: f.headers, validateStatus: () => true });
+      expect((await change({ action: "receive" })).status).toBe(409);
+      expect((await change({ action: "approve", message: "Передайте вещь в магазин" })).status).toBe(200);
+      expect((await change({ action: "receive" })).status).toBe(200);
+      expect(calls.filter(c => c.method === "Cancel")).toHaveLength(0);
+      const initial = await f.preview();
+      const refund = await api.post(`/admin/payments/${f.paymentId}/tbank-refunds`, {
+        idempotency_key: "customer-return-fixture", receipt_mode: "prepayment",
+        items: initial.lines.map(l => ({ line_index: l.line_index, quantity: l.available_quantity })),
+      }, { headers: f.headers });
+      const settlement = { action: "settle", operation: refund.data.refund.operation.id };
+      expect((await change(settlement)).status).toBe(409);
+      await f.fiscal("offline-return", f.total);
+      await f.waitForPreview(value => value.operations[0]?.fiscal_state === "succeeded");
+      expect((await change(settlement)).status).toBe(200);
+      expect((await change(settlement)).status).toBe(409);
+      const view = (await api.get(url, { headers })).data;
+      expect(view.cases[0]).toMatchObject({ status: "refunded", amount: f.total });
+      expect(view.cases[0].history).toBeUndefined();
+      expect(view.available).toEqual([]);
+      expect(calls.filter(c => c.method === "Cancel")).toHaveLength(1);
+    });
 
     it("refunds the full original payment once across concurrent, native and changed-key retries", async () => {
       const f = await fixture();

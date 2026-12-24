@@ -8,6 +8,7 @@ import { storefrontDataMode } from "../../lib/medusa";
 import { getCartAccessToken } from "../../lib/cartAccess";
 import ShipmentProgress from "../../components/ShipmentProgress";
 import AddressBook from "./AddressBook";
+import OrderReturns from "./OrderReturns";
 import styles from "./account.module.css";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Не удалось выполнить запрос. Попробуйте ещё раз.";
@@ -234,6 +235,7 @@ function Orders({ onExpired }: { onExpired: () => void }) {
         {order.discount_total !== null && order.discount_total > 0 && <li><span>Скидка в заказе</span><span>{money(order.discount_total, order.currency_code)}</span></li>}
       </ul>
       {order.shipments?.map((shipment, index) => <ShipmentProgress key={index} shipment={shipment} />)}
+      {order.status !== "canceled" && <OrderReturns order={order} />}
     </details>)}
     {data && data.orders.length < data.count && <button type="button" className={styles.methodButton} disabled={busy} onClick={() => void loadMore()}>{busy ? "Загружаем…" : "Показать ещё"}</button>}
   </section>;

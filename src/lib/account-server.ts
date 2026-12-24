@@ -88,6 +88,7 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
       });
     } catch { throw new AccountError("Сервис временно недоступен. Попробуйте ещё раз.", 503); }
     if (!response.ok) {
+      if (endpoint.startsWith("/store/customer-returns") && response.status === 409) throw new AccountError("Состав заказа изменился или заявка уже принята. Обновите список возвратов.", 409);
       if (response.status === 401 || response.status === 403) throw new AccountError("Необходимо войти в личный кабинет.", 401);
       if (response.status === 429) throw new AccountError("Слишком много попыток. Попробуйте немного позже.", 429);
       if (response.status >= 500) throw new AccountError("Сервис временно недоступен. Попробуйте ещё раз.", 503);
@@ -168,6 +169,16 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
 
   async function profile(token: string, input: RecordValue) {
     return customerFrom(await request("/store/customers/me", token, accountProfile(input)));
+  }
+
+  async function returns(token: string, id: string, input?: RecordValue) {
+    if (!/^order_[\w-]{1,100}$/.test(id)) throw new AccountError("Заказ не найден.", 404);
+    if (!input) return request("/store/customer-returns?order_id=" + encodeURIComponent(id), token);
+    const items = Array.isArray(input.items) ? input.items.map(value => {
+      const { id, quantity, reason } = record(value);
+      return { id, quantity, reason };
+    }) : [];
+    return request("/store/customer-returns", token, { order_id: id, key: input.key, method: input.method, items });
   }
 
   async function orders(token: string, offset: number) {
@@ -257,5 +268,5 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return result;
   }
 
-  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, profile, orders, addresses, saveAddress, removeAddress, cart };
+  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, profile, orders, returns, addresses, saveAddress, removeAddress, cart };
 }

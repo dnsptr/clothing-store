@@ -52,6 +52,26 @@ describe("CdekClient", () => {
     { code, date_time: "2026-01-02T10:00:00+0300" }, { code: "CREATED", date_time: "2026-01-01T10:00:00Z" },
   ] } });
 
+  it("requests only the original shipment's client return and rejects ambiguous identities", async () => {
+    const response = (uuid: string, linked?: string) => Response.json({
+      entity: { uuid },
+      requests: [{ request_uuid: "request-1", type: "CREATE", state: "ACCEPTED", date_time: "2026-12-25T10:00:00Z" }],
+      related_entities: linked ? [{ type: "return_order", uuid: linked }] : [],
+    });
+    global.fetch = jest.fn().mockResolvedValueOnce(credentials())
+      .mockResolvedValueOnce(response("return-1"))
+      .mockResolvedValueOnce(response("original-1", "return-2"))
+      .mockResolvedValueOnce(response("original-1"))
+      .mockResolvedValueOnce(response("return-1", "return-2"));
+    const client = new CdekClient(TEST_OPTIONS);
+    await expect(client.registerCustomerReturn("original-1", 42)).resolves.toBe("return-1");
+    expect(global.fetch).toHaveBeenLastCalledWith(TEST_OPTIONS.apiBaseUrl + "/orders/original-1/clientReturn",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ tariff_code: 42 }) }));
+    await expect(client.registerCustomerReturn("original-1", 42)).resolves.toBe("return-2");
+    await expect(client.registerCustomerReturn("original-1", 42)).rejects.toThrow(CdekApiError);
+    await expect(client.registerCustomerReturn("original-1", 42)).rejects.toThrow(CdekApiError);
+  });
+
   it("does not delete an order that has already moved, regardless of history order", async () => {
     global.fetch = jest.fn().mockResolvedValueOnce(credentials()).mockResolvedValueOnce(shipment("DELIVERED"));
     await expect(new CdekClient(TEST_OPTIONS).cancelOrder("shipment-1")).rejects.toThrow(CdekApiError);

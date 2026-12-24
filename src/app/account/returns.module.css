@@ -1,0 +1,17 @@
+.panel { margin-top: 20px; font-size: 13px; letter-spacing: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.toggle, .links { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+.toggle { width: 100%; padding: 14px 0; border-top: 1px solid var(--border-light); text-align: left; }
+.toggle span { font-size: 18px; }
+.stack { display: grid; gap: 16px; border: 0; min-width: 0; padding: 0; }
+.stack legend { margin-bottom: 12px; font-size: 16px; }
+.card { background: var(--bg-secondary); padding: 16px; white-space: pre-line; }
+.card p { margin-top: 6px; }
+.fields { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 12px; margin-top: 10px; }
+.panel input[type=checkbox] { width: 16px; height: 16px; vertical-align: middle; margin-right: 10px; accent-color: currentColor; }
+.panel input[type=number], .panel select { display: block; width: 100%; min-width: 0; margin-top: 5px; background: transparent; padding: 10px; color: inherit; border: 1px solid var(--border-light); font: inherit; font-size: 16px; }
+.line { padding-bottom: 12px; border-bottom: 1px solid var(--border-light); }
+.submit { padding: 14px; color: white; background: #222; }
+.panel button:disabled { opacity: .55; cursor: default; }
+.links { font-size: 12px; }
+.links > * { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 480px) { .fields { grid-template-columns: 1fr; } }
