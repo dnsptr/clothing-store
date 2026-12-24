@@ -67,6 +67,29 @@ payments were created.
   No shipment, label, tracking result or physical handoff was created by
   this staging run.
 
+## Shipment operations in Medusa
+
+- In the order widget, refresh the shipment to check the carrier status. For CDEK,
+  compare the assigned waybill number with the carrier cabinet. Download the PDF
+  and check the number and destination before printing. If the PDF is pending,
+  retry the same button to reuse the existing print request.
+- For Yandex, check the request ID and the recipient tracking link when available.
+  The signed-in buyer sees only saved status information, the CDEK number or the
+  Yandex tracking link. The account page does not contact the carriers.
+- The worker runs every five minutes for enabled providers, checks up to 30
+  shipments per pass and skips terminal statuses. A worker must be running.
+  Verify the last check time in the widget. Confirm physical dispatch and
+  delivery separately in Medusa. Polling does not post payments or stock moves.
+- To cancel an unshipped parcel use the native fulfillment cancellation from
+  the order widget. CDEK deletion is limited to CREATED. If confirmation is
+  pending, check the carrier cabinet and refresh before completing cancellation
+  in Medusa. The payment refund is a separate operation.
+- The isolated HTTP test in `integration-tests/http/carrier-handoff.spec.ts`
+  uses PostgreSQL and simulated carrier responses. Before opening sales,
+  check both provider accounts in their test environments, including a pending
+  cancellation, a rejected cancellation and the actual PDF format. Use a
+  separate authorized order for any physical test.
+
 ## CDEK
 
 Use the EDU base URL only with sandbox credentials. Credentials issued for a

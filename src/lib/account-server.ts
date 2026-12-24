@@ -84,7 +84,7 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
         },
         ...(clientIp ? { redirect: "error" as const } : {}),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(endpoint.startsWith("/store/customer-shipments?") ? 3000 : 15000),
       });
     } catch { throw new AccountError("Сервис временно недоступен. Попробуйте ещё раз.", 503); }
     if (!response.ok) {
@@ -184,6 +184,23 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
         items: (Array.isArray(row.items) ? row.items : []).map(value => { const item = record(value); return { id: text(item.id), title: text(item.title), variant_title: text(item.variant_title), quantity: Number(item.quantity), unit_price: Number(item.unit_price), total: amount(item.total) }; }),
       };
     });
+    if (orders.length) {
+      const ids = encodeURIComponent(orders.map(order => order.id).join(","));
+      // Older backends and tracking outages must not prevent access to order history.
+      const result = await request("/store/customer-shipments?ids=" + ids, token).catch(() => null);
+      if (Array.isArray(result?.shipments)) {
+        for (const value of result.shipments) {
+          const { order_id, carrier, status, number, url } = record(value);
+          const order = orders.find(item => item.id === order_id);
+          if (!order || (carrier !== "cdek" && carrier !== "yandex") || typeof status !== "string" || !status || status.length > 100) continue;
+          (order.shipments ??= []).push({
+            carrier, status,
+            ...(carrier === "cdek" && typeof number === "string" && /^\d{1,30}$/.test(number) ? { number } : {}),
+            ...(carrier === "yandex" && typeof url === "string" && /^https:\/\/dostavka\.yandex\.ru\/route\/[\w-]{1,200}$/.test(url) ? { url } : {}),
+          });
+        }
+      }
+    }
     return { orders, count: data.count };
   }
 

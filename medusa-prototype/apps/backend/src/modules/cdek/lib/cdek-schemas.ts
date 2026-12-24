@@ -75,15 +75,27 @@ export const orderResponseSchema = z.object({
   }).passthrough()).min(1).max(100),
 }).passthrough();
 
+export const shipmentIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
+const historySchema = z.array(z.object({
+  code: identifierSchema,
+  name: textSchema.optional(),
+  date_time: textSchema.refine((value) => Number.isFinite(Date.parse(value))),
+})).min(1).max(500);
+
+export const waybillSchema = z.object({
+  entity: z.object({
+    uuid: shipmentIdSchema,
+    orders: z.array(z.object({ order_uuid: shipmentIdSchema })).length(1),
+    statuses: historySchema,
+  }),
+});
+
 export const orderDetailsSchema = z.object({
+  requests: z.array(z.object({ type: identifierSchema, state: identifierSchema })).optional(),
   entity: z.object({
     uuid: identifierSchema,
     cdek_number: identifierSchema.optional(),
-    statuses: z.array(z.object({
-      code: identifierSchema,
-      name: textSchema,
-      date_time: textSchema,
-    }).passthrough()).min(1).max(100),
+    statuses: historySchema,
   }).passthrough(),
 }).passthrough();
 

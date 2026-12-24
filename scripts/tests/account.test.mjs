@@ -60,6 +60,24 @@ test('profile updates cannot replace email, customer id or internal metadata',as
   await api.profile('token',{first_name:' Ирина ',last_name:'Петрова',phone:'+7 (999) 123-45-67',email:'attacker@example.com',customer_id:'other',metadata:{admin:true}});
   assert.deepEqual(JSON.parse(calls[0].options.body),{first_name:'Ирина',last_name:'Петрова',phone:'+7 (999) 123-45-67'});
 });
+test('shipment tracking uses the customer session and exposes only public fields for listed orders', async () => {
+  const order = { id: 'order_1', display_id: 1, total: 999, created_at: '2026-11-07T00:00:00Z' };
+  const { api, calls } = service([{ body: { orders: [order], count: 1 } }, { body: { shipments: [
+    { order_id: order.id, carrier: 'cdek', status: 'В пути', number: '123456789', data: { private: true } },
+    { order_id: order.id, carrier: 'yandex', status: 'В пути', url: 'https://dostavka.yandex.ru/route/test-id' },
+    { order_id: order.id, carrier: 'yandex', status: 'Принято', url: 'https://dostavka.yandex.ru.example.org/route/test', number: '123' },
+    { order_id: 'order_2', carrier: 'cdek', status: 'В пути', number: '456' },
+  ] } }]);
+  const result = await api.orders('customer-token', 0);
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer customer-token');
+  assert.equal(calls[1].url, 'https://api.test/store/customer-shipments?ids=order_1');
+  assert.deepEqual(JSON.parse(JSON.stringify(result.orders[0].shipments)), [
+    { carrier: 'cdek', status: 'В пути', number: '123456789' },
+    { carrier: 'yandex', status: 'В пути', url: 'https://dostavka.yandex.ru/route/test-id' },
+    { carrier: 'yandex', status: 'Принято' },
+  ]);
+});
+
 test('orders are requested through the authenticated customer endpoint, without caller-provided customer filters',async()=>{
   const {api,calls}=service([{body:{orders:[{id:'order_1',display_id:1,created_at:'2026-11-07T00:00:00Z',total:1990,currency_code:'rub',status:'pending',metadata:{private:true},items:[]}],count:1}}]);
   const result=await api.orders('customer-token',0);assert.equal(result.orders[0].metadata,undefined);

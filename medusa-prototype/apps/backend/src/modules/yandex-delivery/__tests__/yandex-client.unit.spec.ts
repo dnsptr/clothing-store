@@ -275,6 +275,16 @@ describe("YandexDeliveryClient", () => {
     await expect(client.getRequestInfo("req_other")).rejects.toThrow(YandexDeliveryApiError);
   });
 
+  it("checks a pending cancellation and ignores an untrusted tracking URL", async () => {
+    const info = () => Response.json({ request_id: "req_456", state: { status: "CANCELLED" },
+      sharing_url: "https://dostavka.yandex.ru.example.org/route/fake" });
+    global.fetch = jest.fn().mockResolvedValueOnce(Response.json({ status: "CREATED" }))
+      .mockResolvedValueOnce(info()).mockResolvedValueOnce(info());
+    await client.cancelRequest("req_456");
+    expect((await client.getRequestInfo("req_456")).trackingUrl).toBeUndefined();
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+
   it("cancels an active delivery request", async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,

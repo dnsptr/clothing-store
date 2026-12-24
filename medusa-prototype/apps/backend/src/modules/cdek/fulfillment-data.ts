@@ -80,7 +80,7 @@ export class UnsupportedCdekCancellationError extends Error {
   readonly name = "UnsupportedCdekCancellationError";
 
   constructor() {
-    super("CDEK fulfillment cancellation is unsupported");
+    super("Нет подтверждённых данных отправления СДЭК для отмены");
   }
 }
 

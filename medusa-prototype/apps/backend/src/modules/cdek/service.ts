@@ -297,8 +297,19 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
     };
   }
 
-  async cancelFulfillment(_fulfillment: Record<string, unknown>): Promise<Record<string, unknown>> {
-    throw new UnsupportedCdekCancellationError();
+  async cancelFulfillment(data: Record<string, unknown>): Promise<void> {
+    // Medusa passes fulfillment.data directly, including for workflow compensation.
+    if (data.delivery_mode === "pickup" && data.pickup_store_id && !data.cdek_uuid) return;
+    if (typeof data.cdek_uuid !== "string" ||
+      (data.delivery_mode !== CDEK_OPTION_PVZ && data.delivery_mode !== CDEK_OPTION_COURIER)) {
+      throw new UnsupportedCdekCancellationError();
+    }
+    try {
+      await this.client.cancelOrder(data.cdek_uuid);
+    } catch {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA,
+        "СДЭК не подтвердил отмену. Обновите статус и проверьте отправление в кабинете СДЭК.");
+    }
   }
 
   async createReturnFulfillment(): Promise<CreateFulfillmentResult> {

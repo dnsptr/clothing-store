@@ -257,11 +257,9 @@ export function buildOfferParams(
 
 export function requireRequestId(fulfillment: Record<string, unknown>): string {
   const result = z.object({
-    data: z.object({
-      yandex_request_id: z.string().trim().min(1).max(200),
-    }),
+    yandex_request_id: z.string().trim().min(1).max(200),
   }).safeParse(fulfillment);
 
   if (!result.success) throw new YandexFulfillmentDataError("request id");
-  return result.data.data.yandex_request_id;
+  return result.data.yandex_request_id;
 }

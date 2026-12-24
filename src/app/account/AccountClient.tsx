@@ -230,6 +230,11 @@ function Orders({ onExpired }: { onExpired: () => void }) {
         <span>{money(item.total ?? item.unit_price * item.quantity, order.currency_code)}</span>
       </li>)}
         {order.shipping_total !== null && <li><span>{order.shipping_methods.join(", ") || "Доставка"}</span><span>{money(order.shipping_total, order.currency_code)}</span></li>}
+        {order.shipments?.map((shipment, index) => <li key={index}>
+          <span>{shipment.carrier === "cdek" ? "СДЭК" : "Яндекс Доставка"}<small>{shipment.status}</small></span>
+          {shipment.number && <span>Трек № {shipment.number}</span>}
+          {shipment.url && <a href={shipment.url} target="_blank" rel="noopener noreferrer">Отследить ↗</a>}
+        </li>)}
         {order.discount_total !== null && order.discount_total > 0 && <li><span>Скидка в заказе</span><span>{money(order.discount_total, order.currency_code)}</span></li>}
       </ul>
     </details>)}

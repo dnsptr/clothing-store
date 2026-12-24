@@ -3,12 +3,13 @@ import { defineWidgetConfig } from "@medusajs/admin-sdk";
 import type { AdminOrder, DetailWidgetProps } from "@medusajs/framework/types";
 import { Button, Container, Heading, Label } from "@medusajs/ui";
 import { sdk } from "../lib/sdk";
+import { ShipmentActions, type AdminShipment } from "../components/shipment-actions";
 import type { HandoffCarrier, HandoffOrigin, HandoffPoint } from "../../lib/carrier-handoff";
 
 type DispatchOptions = {
   carrier: HandoffCarrier | null; location_id?: string; location_name?: string;
   shipping_option_id?: string; points: HandoffPoint[]; default_id: string | null; origin: HandoffOrigin | null;
-  shipments: Array<{ id: string; origin: HandoffOrigin | null }>;
+  shipments: AdminShipment[];
 };
 const OrderDispatchPoint = ({ data: order }: DetailWidgetProps<AdminOrder>) => {
   const [options, setOptions] = useState<DispatchOptions>();
@@ -50,15 +51,12 @@ const OrderDispatchPoint = ({ data: order }: DetailWidgetProps<AdminOrder>) => {
   }
   if (!loading && !error && !options?.carrier) return null;
   return <Container className="space-y-4">
-    <Heading level="h2">Пункт сдачи перевозчику</Heading>
+    <Heading level="h2">{shipments.length ? "Отправления" : "Пункт сдачи перевозчику"}</Heading>
     {loading && <p role="status">Загрузка пунктов сдачи…</p>}
     {options?.carrier && <>
       <p className="text-ui-fg-subtle text-sm">{options.carrier === "cdek" ? "СДЭК" : "Яндекс"} · Склад: {options.location_name}. Выбор относится к месту сдачи сотрудником, а не к адресу получателя или складу остатков.</p>
       {options.origin && <p className="text-sm">При оформлении заказа: {options.origin.name} — {options.origin.address} ({options.origin.id}).</p>}
-      {shipments.map((fulfillment) => {
-        const origin = fulfillment.origin;
-        return origin ? <p key={fulfillment.id} className="text-sm">Отправление {fulfillment.id}: {origin.name} — {origin.address} ({origin.id}). Пункт зафиксирован.</p> : null;
-      })}
+      {shipments.map((shipment) => <ShipmentActions key={shipment.id} orderId={order.id} shipment={shipment} />)}
       {!shipments.length && <>
         <Label htmlFor={`dispatch-${order.id}`}>Куда сотрудник отвезёт посылки</Label>
         <select id={`dispatch-${order.id}`} value={selected} disabled={busy || loading} className="bg-ui-bg-field border-ui-border-base w-full rounded border p-2 text-sm" onChange={(event) => setSelected(event.target.value)}>

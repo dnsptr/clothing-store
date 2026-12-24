@@ -3,12 +3,14 @@ import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/util
 import { objectRecord, readHandoffRegistry, type HandoffCarrier } from "../../../../../lib/carrier-handoff";
 import { CDEK_OPTION_COURIER, CDEK_OPTION_PVZ } from "../../../../../modules/cdek/provider-id";
 import { YANDEX_OPTION_PVZ } from "../../../../../modules/yandex-delivery/provider-id";
+import { carrierReference, readTracking } from "../../../../../lib/carrier-tracking";
 
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
   const { data: orders } = await query.graph({ entity: "order", filters: { id: req.params.id }, fields: [
     "id", "shipping_methods.id", "shipping_methods.shipping_option_id", "shipping_methods.data",
-    "fulfillments.id", "fulfillments.data", "fulfillments.canceled_at",
+    "fulfillments.id", "fulfillments.data", "fulfillments.canceled_at", "fulfillments.provider_id",
+    "fulfillments.shipped_at", "fulfillments.delivered_at",
   ] });
   const order = orders[0];
   if (!order) throw new MedusaError(MedusaError.Types.NOT_FOUND, "Заказ не найден");
@@ -18,7 +20,9 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const carrier: HandoffCarrier | undefined = mode === CDEK_OPTION_PVZ || mode === CDEK_OPTION_COURIER ? "cdek"
     : mode === YANDEX_OPTION_PVZ ? "yandex" : undefined;
   const shipments = (order.fulfillments ?? []).filter((fulfillment): fulfillment is NonNullable<typeof fulfillment> => fulfillment != null && !fulfillment.canceled_at)
-    .map((fulfillment) => ({ id: fulfillment.id, origin: objectRecord(fulfillment.data).handoff_origin ?? null }));
+    .map((f) => ({ id: f.id, origin: objectRecord(f.data).handoff_origin ?? null,
+      reference: carrierReference(f), tracking: readTracking(f.data), can_cancel: !f.shipped_at && !f.delivered_at }));
+  res.setHeader("Cache-Control", "private, no-store");
   if (!carrier || !method?.shipping_option_id) {
     res.json({ carrier: null, points: [], default_id: null, origin: null, shipments });
     return;

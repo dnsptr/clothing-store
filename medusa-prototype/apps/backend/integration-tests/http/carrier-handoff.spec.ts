@@ -16,6 +16,7 @@ import { CDEK_OPTION_PVZ } from "../../src/modules/cdek/provider-id";
 import { YANDEX_OPTION_PVZ } from "../../src/modules/yandex-delivery/provider-id";
 import configureShipping from "../../src/scripts/configure-shipping";
 import backfillCustomerPackaging from "../../src/scripts/backfill-customer-packaging";
+import carrierTrackingJob from "../../src/jobs/carrier-tracking";
 
 jest.setTimeout(300000);
 
@@ -72,6 +73,7 @@ function carrierTransport() {
   const requests: CarrierRequest[] = [];
   const actualFetch = global.fetch.bind(global);
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  let removed = false;
   const spy = jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const cdek = ["api.cdek.ru", "api.edu.cdek.ru"].includes(url.hostname);
@@ -98,6 +100,31 @@ function carrierTransport() {
       if (![CDEK_FIRST_CITY, CDEK_SECOND_CITY].includes(Number(source))) throw new Error("Unexpected CDEK source city");
       return json({ delivery_sum: source === CDEK_SECOND_CITY ? 620 : 410, period_min: 2, period_max: 4 });
     }
+    if (cdek && url.pathname === "/v2/orders/test-cdek-booking") {
+      if (init?.method === "DELETE") {
+        removed = true;
+        return json({ entity: { uuid: "test-cdek-booking" }, requests: [
+          { type: "DELETE", request_uuid: "delete-id", date_time: "2026-01-03T11:00:00Z", state: "ACCEPTED" },
+        ] });
+      }
+      return json({ entity: { uuid: "test-cdek-booking", cdek_number: "123456789",
+        statuses: [{ code: removed ? "REMOVED" : "CREATED", date_time: "2026-01-03T12:00:00Z" }] } });
+    }
+    if (cdek && url.pathname === "/v2/print/orders") return json({
+      entity: { uuid: "print-id" },
+      requests: [{ request_uuid: "print-request", type: "CREATE", state: "ACCEPTED", date_time: "2026-01-01T00:00:00Z" }],
+    });
+    if (cdek && url.pathname === "/v2/print/orders/print-id") return json({
+      entity: { uuid: "print-id", orders: [{ order_uuid: "test-cdek-booking" }],
+        statuses: [{ code: "READY", date_time: "2026-01-03T12:00:00Z" }] },
+    });
+    if (cdek && url.pathname === "/v2/print/orders/print-id.pdf") {
+      return new Response("%PDF-1.7\n%%EOF", { headers: { "content-type": "application/pdf" } });
+    }
+    if (yandex && url.pathname.endsWith("/request/info")) return json({
+      request_id: "test-yandex-request", state: { status: "CREATED" }, sharing_url: "https://dostavka.yandex.ru/route/test-id",
+    });
+    if (yandex && url.pathname.endsWith("/request/cancel")) return json({ status: "SUCCESS" });
     if (cdek && url.pathname === "/v2/orders") return json({
       entity: { uuid: "test-cdek-booking" },
       requests: [{ request_uuid: "test-cdek-request", type: "CREATE", state: "ACCEPTED", date_time: "2026-01-01T00:00:00Z" }],
@@ -383,6 +410,46 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           expect(reread.data.order.shipping_methods[0].data).toEqual(shippingData);
           const persisted = await query.graph({ entity: "fulfillment", fields: ["id", "data", "location_id"], filters: { id: snapshot.id } });
           expect(persisted.data[0]).toMatchObject({ id: snapshot.id, location_id: location.id, data: snapshot.data });
+          const endpoint = `/admin/orders/${orderId}/carrier/${snapshot.id}`;
+          const anonymous = await api.post(endpoint, { action: "refresh" }, { validateStatus: () => true });
+          expect(anonymous.status).toBe(401);
+          const wrong = await api.post(`/admin/orders/${orderId}/carrier/ful_other`, { action: "refresh" },
+            { headers: adminHeaders, validateStatus: () => true });
+          expect(wrong.status).toBe(404);
+          await carrierTrackingJob(getContainer());
+          const synced = await api.get(`/admin/orders/${orderId}/dispatch-points`, { headers: adminHeaders });
+          expect(synced.data.shipments[0].tracking).toMatchObject({ status: "CREATED",
+            number: carrier === "cdek" ? "123456789" : "test-yandex-request" });
+          const refreshed = await api.post(endpoint, { action: "refresh" }, { headers: adminHeaders });
+          expect(refreshed.data.tracking.status).toBe("CREATED");
+          const owner = (await query.graph({ entity: "order", fields: ["customer_id"], filters: { id: orderId } })).data[0].customer_id;
+          expect(owner).toBeTruthy();
+          const config = container.resolve<ConfigModule>(ContainerRegistrationKeys.CONFIG_MODULE);
+          const customerHeaders = (actor_id: string) => ({
+            "x-publishable-api-key": key.token,
+            authorization: "Bearer " + generateJwtToken({ actor_id, actor_type: "customer", auth_identity_id: "buyer-fixture" },
+              { secret: config.projectConfig.http.jwtSecret, expiresIn: "5m" }),
+          });
+          const trackingPath = "/store/customer-shipments?ids=" + orderId;
+          expect((await api.get(trackingPath, { headers, validateStatus: () => true })).status).toBe(401);
+          expect((await api.get(trackingPath, { headers: customerHeaders("cus_other") })).data.shipments).toEqual([]);
+          const visible = await api.get(trackingPath, { headers: customerHeaders(owner!) });
+          expect(visible.data.shipments).toEqual([{ order_id: orderId, carrier, status: "Заявка создана",
+            ...(carrier === "cdek" ? { number: "123456789" } : { url: "https://dostavka.yandex.ru/route/test-id" }) }]);
+          if (carrier === "cdek") {
+            const first = await api.post(endpoint, { action: "waybill" }, { headers: adminHeaders });
+            expect(first.status).toBe(202);
+            const document = await api.post(endpoint, { action: "waybill" }, { headers: adminHeaders, responseType: "arraybuffer" });
+            expect(document.headers["content-type"]).toMatch(/application\/pdf/);
+            expect(Buffer.from(document.data).subarray(0, 5).toString()).toBe("%PDF-");
+            expect(transport.requests.filter((r) => r.path === "/v2/print/orders")).toHaveLength(1);
+          } else {
+            expect(refreshed.data.tracking.url).toBe("https://dostavka.yandex.ru/route/test-id");
+          }
+          const cancelled = await api.post(`/admin/orders/${orderId}/fulfillments/${snapshot.id}/cancel`, {},
+            { headers: adminHeaders, params: orderQuery });
+          expect(cancelled.data.order.fulfillments[0].canceled_at).toBeTruthy();
+          expect((await api.get(trackingPath, { headers: customerHeaders(owner!) })).data.shipments).toEqual([]);
           const locations = await api.get<RegistryResponse>("/admin/dispatch-points", { headers: adminHeaders });
           expect(locations.data.count).toBe(1);
         } finally {

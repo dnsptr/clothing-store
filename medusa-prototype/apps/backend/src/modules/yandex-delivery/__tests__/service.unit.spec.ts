@@ -410,12 +410,21 @@ describe("YandexDeliveryFulfillmentProviderService", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it.each(["DELIVERY_DELIVERED", "RETURN_RETURNED"])("keeps a completed shipment %s intact", async (status) => {
+    const client = service.getYandexClient();
+    const cancel = jest.spyOn(client, "cancelRequest").mockResolvedValue();
+    jest.spyOn(client, "getRequestInfo").mockResolvedValue({ requestId: "req_456", status });
+    await expect(service.cancelFulfillment({ yandex_request_id: "req_456" })).rejects.toThrow("не подтвердил");
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
   it("cancels fulfillment order via Platform API", async () => {
     const client = service.getYandexClient();
     jest.spyOn(client, "cancelRequest").mockResolvedValue();
+    jest.spyOn(client, "getRequestInfo").mockResolvedValue({ requestId: "req_456", status: "CREATED" });
 
     await service.cancelFulfillment({
-      data: { yandex_request_id: "req_456" },
+      yandex_request_id: "req_456",
     });
 
     expect(client.cancelRequest).toHaveBeenCalledWith("req_456");

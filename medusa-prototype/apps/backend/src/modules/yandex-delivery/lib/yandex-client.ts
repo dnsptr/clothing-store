@@ -360,7 +360,7 @@ export class YandexDeliveryClient {
   /**
    * Retrieves request tracking information.
    */
-  async getRequestInfo(requestId: string): Promise<{ requestId: string; status: string }> {
+  async getRequestInfo(requestId: string): Promise<{ requestId: string; status: string; trackingUrl?: string; timestamp?: number }> {
     const response = await this.request(`/request/info?request_id=${encodeURIComponent(requestId)}`, {
       method: "GET",
     });
@@ -378,8 +378,10 @@ export class YandexDeliveryClient {
       body: JSON.stringify({ request_id: requestId }),
     });
     const result = parseUpstream(cancellationResponseSchema, response, "request cancel");
-    if (result.status === "ERROR" || (result.status !== "SUCCESS" && result.reason !== "already_cancelled")) {
-      throw new YandexDeliveryApiError(`Yandex Delivery cancellation ${result.status.toLowerCase()}`);
+    if (result.status === "SUCCESS") return;
+    if (result.status === "CREATED" || result.reason === "already_cancelled") {
+      if ((await this.getRequestInfo(requestId)).status === "CANCELLED") return;
     }
+    throw new YandexDeliveryApiError(`Yandex Delivery cancellation ${result.status.toLowerCase()}`);
   }
 }

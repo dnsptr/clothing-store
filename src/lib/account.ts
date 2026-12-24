@@ -16,6 +16,7 @@ export interface AccountOrder {
   shipping_total: number | null;
   discount_total: number | null;
   shipping_methods: string[];
+  shipments?: { carrier: "cdek" | "yandex"; status: string; number?: string; url?: string }[];
   items: { id: string; title: string; variant_title: string; quantity: number; unit_price: number; total: number | null }[];
 }
 

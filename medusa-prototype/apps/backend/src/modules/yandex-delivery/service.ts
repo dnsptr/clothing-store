@@ -1,4 +1,4 @@
-import { AbstractFulfillmentProviderService } from "@medusajs/framework/utils";
+import { AbstractFulfillmentProviderService, MedusaError } from "@medusajs/framework/utils";
 import type {
   CalculatedShippingOptionPrice,
   CreateFulfillmentResult,
@@ -6,6 +6,7 @@ import type {
   ValidateFulfillmentDataContext,
 } from "@medusajs/types";
 
+import { yandexCompleted } from "../../lib/carrier-status";
 import {
   selectCheckoutHandoff,
   selectFulfillmentHandoff,
@@ -125,6 +126,15 @@ export default class YandexDeliveryFulfillmentProviderService extends AbstractFu
   }
 
   async cancelFulfillment(fulfillment: Record<string, unknown>): Promise<void> {
-    await this.client.cancelRequest(requireRequestId(fulfillment));
+    const requestId = requireRequestId(fulfillment);
+    try {
+      const { status } = await this.client.getRequestInfo(requestId);
+      if (status === "CANCELLED") return;
+      if (yandexCompleted.has(status)) throw new Error("Shipment already completed");
+      await this.client.cancelRequest(requestId);
+    } catch {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA,
+        "Яндекс не подтвердил отмену. Обновите статус и проверьте отправление в кабинете Яндекса.");
+    }
   }
 }
