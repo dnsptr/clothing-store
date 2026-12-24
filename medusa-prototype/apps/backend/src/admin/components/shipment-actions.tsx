@@ -8,7 +8,7 @@ type Tracking = { status: string; number?: string; url?: string; checked_at: str
 export type AdminShipment = {
   id: string;
   origin: HandoffOrigin | null;
-  reference: { carrier: "cdek" | "yandex"; id: string } | null;
+  reference: { carrier: "cdek" | "yandex" | "pickup"; id: string; store?: { name: string } } | null;
   tracking: Tracking | null;
   can_cancel: boolean;
 };
@@ -24,8 +24,9 @@ export function ShipmentActions({ orderId, shipment }: { orderId: string; shipme
   const canCancel = shipment.can_cancel && (!tracking || cancelled ||
     (cdek ? tracking.status === "CREATED" : !yandexCompleted.has(tracking.status)));
 
-  async function run(action: "refresh" | "waybill" | "cancel") {
+  async function run(action: "refresh" | "waybill" | "cancel" | "pickup-ready") {
     if (busy) return;
+    if (action === "pickup-ready" && !window.confirm("Заказ проверен и готов к выдаче в этом магазине? Покупатель увидит статус готовности.")) return;
     if (action === "cancel" && !window.confirm(
       `Отменить отправление ${cdek ? "СДЭК" : "Яндекса"} ${tracking?.number ?? reference?.id}? Это изменит резерв в магазине. Возврат денег оформляется отдельно.`
     )) return;
@@ -35,7 +36,7 @@ export function ShipmentActions({ orderId, shipment }: { orderId: string; shipme
       if (action === "cancel") {
         await sdk.client.fetch(`/admin/orders/${orderId}/fulfillments/${shipment.id}/cancel`, { method: "POST", body: {} });
         window.location.reload();
-      } else if (action === "refresh") {
+      } else if (action === "refresh" || action === "pickup-ready") {
         const response = await sdk.client.fetch<{ tracking: Tracking }>(path, { method: "POST", body: { action } });
         setTracking(response.tracking);
       } else {
@@ -58,6 +59,12 @@ export function ShipmentActions({ orderId, shipment }: { orderId: string; shipme
     } finally { setBusy(""); }
   }
 
+  if (reference?.carrier === "pickup") return <section className="space-y-2 border-t pt-3">
+    <p className="text-sm">Самовывоз · {reference.store?.name}</p>
+    {!shipment.can_cancel ? <p>Передано на выдачу</p> : tracking?.status === "PICKUP_READY" ? <p>Готов к самовывозу</p> :
+      <Button variant="secondary" disabled={!!busy} isLoading={!!busy} onClick={() => void run("pickup-ready")}>Подтвердить готовность к выдаче</Button>}
+    {error && <p role="alert" className="text-ui-fg-error text-sm">{error}</p>}
+  </section>;
   return <section className="space-y-2 border-t pt-3">
     {origin && <p className="text-sm">Пункт сдачи: {origin.name} — {origin.address} ({origin.id})</p>}
     {reference && <>

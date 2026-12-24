@@ -1,5 +1,5 @@
 import "server-only";
-import { AccountError, type AccountAddress, type AccountCustomer, type AccountOrder } from "./account";
+import { parseShipment, AccountError, type AccountAddress, type AccountCustomer, type AccountOrder } from "./account";
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue => value !== null && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {};
@@ -190,14 +190,9 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
       const result = await request("/store/customer-shipments?ids=" + ids, token).catch(() => null);
       if (Array.isArray(result?.shipments)) {
         for (const value of result.shipments) {
-          const { order_id, carrier, status, number, url } = record(value);
-          const order = orders.find(item => item.id === order_id);
-          if (!order || (carrier !== "cdek" && carrier !== "yandex") || typeof status !== "string" || !status || status.length > 100) continue;
-          (order.shipments ??= []).push({
-            carrier, status,
-            ...(carrier === "cdek" && typeof number === "string" && /^\d{1,30}$/.test(number) ? { number } : {}),
-            ...(carrier === "yandex" && typeof url === "string" && /^https:\/\/dostavka\.yandex\.ru\/route\/[\w-]{1,200}$/.test(url) ? { url } : {}),
-          });
+          const order = orders.find(item => item.id === record(value).order_id);
+          const shipment = parseShipment(value);
+          if (order && shipment) (order.shipments ??= []).push(shipment);
         }
       }
     }

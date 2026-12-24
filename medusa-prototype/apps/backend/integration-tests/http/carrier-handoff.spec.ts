@@ -74,6 +74,7 @@ function carrierTransport() {
   const actualFetch = global.fetch.bind(global);
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   let removed = false;
+  let yandexStatus = "CREATED";
   const spy = jest.spyOn(global, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const cdek = ["api.cdek.ru", "api.edu.cdek.ru"].includes(url.hostname);
@@ -122,7 +123,7 @@ function carrierTransport() {
       return new Response("%PDF-1.7\n%%EOF", { headers: { "content-type": "application/pdf" } });
     }
     if (yandex && url.pathname.endsWith("/request/info")) return json({
-      request_id: "test-yandex-request", state: { status: "CREATED" }, sharing_url: "https://dostavka.yandex.ru/route/test-id",
+      request_id: "test-yandex-request", state: { status: yandexStatus }, sharing_url: "https://dostavka.yandex.ru/route/test-id",
     });
     if (yandex && url.pathname.endsWith("/request/cancel")) return json({ status: "SUCCESS" });
     if (cdek && url.pathname === "/v2/orders") return json({
@@ -143,7 +144,7 @@ function carrierTransport() {
     if (yandex && url.pathname.endsWith("/offers/confirm")) return json({ request_id: "test-yandex-request" });
     throw new Error(`Unexpected carrier transport request: ${url}`);
   });
-  return { requests, restore: () => spy.mockRestore() };
+  return { requests, dispatch: () => { yandexStatus = "DELIVERY_TRANSPORTATION"; }, restore: () => spy.mockRestore() };
 }
 
 describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (offline carriers)", () => {
@@ -231,6 +232,10 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
 
       it.each(["cdek", "yandex"] as const)("books %s from the fresh staff-selected origin and preserves the paid order and immutable shipment snapshot", async (carrier) => {
         const transport = carrierTransport();
+        const oldSecret = process.env.ORDER_TRACKING_SECRET;
+        const oldEmail = process.env.CARRIER_EMAIL_ENABLED;
+        process.env.ORDER_TRACKING_SECRET = "test-only-tracking-secret-with-32-bytes";
+        process.env.CARRIER_EMAIL_ENABLED = "true";
         try {
           const { container, query, location, headers: adminHeaders, registry } = await warehouseFixture();
           const providerId = carrier === "cdek" ? CDEK_FULFILLMENT_PROVIDER_ID : YANDEX_FULFILLMENT_PROVIDER_ID;
@@ -434,8 +439,18 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           expect((await api.get(trackingPath, { headers, validateStatus: () => true })).status).toBe(401);
           expect((await api.get(trackingPath, { headers: customerHeaders("cus_other") })).data.shipments).toEqual([]);
           const visible = await api.get(trackingPath, { headers: customerHeaders(owner!) });
-          expect(visible.data.shipments).toEqual([{ order_id: orderId, carrier, status: "Заявка создана",
+          expect(visible.data.shipments).toEqual([{ order_id: orderId, carrier, status: "Заявка создана", stage: "preparing", checked_at: expect.any(String),
             ...(carrier === "cdek" ? { number: "123456789" } : { url: "https://dostavka.yandex.ru/route/test-id" }) }]);
+          const publicKey = { "x-publishable-api-key": key.token };
+          expect((await api.post("/store/order-link", { cart_id: cartId }, { headers: publicKey, validateStatus: () => true })).status).toBe(404);
+          const linkResult = await api.post("/store/order-link", { cart_id: cartId }, { headers });
+          const token = linkResult.data.token;
+          expect(token).toEqual(expect.any(String));
+          const getGuest = async () => (await api.post("/store/order-tracking", { token }, { headers: publicKey })).data;
+          expect((await api.post("/store/order-tracking", { token: token + "a" }, { headers: publicKey, validateStatus: () => true })).status).toBe(404);
+          const { order_id: internalId, ...publicShipment } = visible.data.shipments[0];
+          expect(internalId).toBe(orderId);
+          expect(await getGuest()).toEqual({ display_id: expect.any(Number), status: expect.any(String), shipments: [publicShipment] });
           if (carrier === "cdek") {
             const first = await api.post(endpoint, { action: "waybill" }, { headers: adminHeaders });
             expect(first.status).toBe(202);
@@ -445,15 +460,26 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
             expect(transport.requests.filter((r) => r.path === "/v2/print/orders")).toHaveLength(1);
           } else {
             expect(refreshed.data.tracking.url).toBe("https://dostavka.yandex.ru/route/test-id");
+            transport.dispatch();
+            for (let i = 0; i < 2; i++) await api.post(endpoint, { action: "refresh" }, { headers: adminHeaders });
+            expect((await getGuest()).shipments[0]).toMatchObject({ stage: "transit", status: "В пути" });
+            const sent = await container.resolve(Modules.NOTIFICATION).listNotifications({ resource_id: orderId });
+            expect(sent.filter(n => n.template === "carrier-transit" && n.status === "success")).toHaveLength(1);
           }
           const cancelled = await api.post(`/admin/orders/${orderId}/fulfillments/${snapshot.id}/cancel`, {},
             { headers: adminHeaders, params: orderQuery });
           expect(cancelled.data.order.fulfillments[0].canceled_at).toBeTruthy();
-          expect((await api.get(trackingPath, { headers: customerHeaders(owner!) })).data.shipments).toEqual([]);
+          const history = [{ carrier, stage: "cancelled", status: "Отправление отменено" }];
+          expect((await api.get(trackingPath, { headers: customerHeaders(owner!) })).data.shipments).toEqual([{ order_id: orderId, ...history[0] }]);
+          expect((await getGuest()).shipments).toEqual(history);
           const locations = await api.get<RegistryResponse>("/admin/dispatch-points", { headers: adminHeaders });
           expect(locations.data.count).toBe(1);
         } finally {
           transport.restore();
+          if (oldSecret === undefined) delete process.env.ORDER_TRACKING_SECRET;
+          else process.env.ORDER_TRACKING_SECRET = oldSecret;
+          if (oldEmail === undefined) delete process.env.CARRIER_EMAIL_ENABLED;
+          else process.env.CARRIER_EMAIL_ENABLED = oldEmail;
         }
       });
     },

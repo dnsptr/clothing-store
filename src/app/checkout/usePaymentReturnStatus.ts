@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getStoredCartId, useCart } from "@/context/CartContext";
-import { getMedusaPaymentStatus, getPaymentReturnStatus } from "@/lib/medusa";
+import { getMedusaPaymentStatus, getPaymentReturnStatus, medusaRequest } from "@/lib/medusa";
 import { getPaymentReturnContext, recordPaymentConfirmation, type PaymentReturnContext } from "@/lib/paymentReturnContext";
 import { getPaymentPollConfig } from "./paymentPollConfig";
 import type { PaymentReturnState } from "./paymentReturnState";
@@ -46,6 +46,18 @@ export function usePaymentReturnStatus() {
           if (!context.paymentConfirmed) recordPaymentConfirmation(context);
           if (result.order === "ready") {
             setState({ kind: "success" });
+            if (context.cartId) {
+              // Read the original cart credential before clearCart removes it.
+              void medusaRequest<{ token: string }>("/store/order-link", {
+                method: "POST", body: { cart_id: context.cartId },
+                ...(context.kind === "legacy" ? { cartAccessToken: context.cartAccessToken } : {}),
+                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+              }).then(data => {
+                if (!controller.signal.aborted && typeof data.token === "string" && /^[\w-]{64,256}$/.test(data.token)) {
+                  setState({ kind: "success", trackingToken: data.token });
+                }
+              }).catch(() => { /* Email and account remain available independently. */ });
+            }
             if (context.cartId && getStoredCartId() === context.cartId) clearCartRef.current();
             return;
           }

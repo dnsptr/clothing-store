@@ -1,0 +1,7 @@
+.page { margin: 0 auto; max-width: 640px; padding: 130px 24px 80px; min-height: 65vh; font-size: 14px; line-height: 1.65; }
+.page h1 { margin-bottom: 20px; font-size: clamp(24px, 4vw, 32px); font-weight: 400; }
+.page p { margin-top: 12px; }
+.actions { display:flex; flex-wrap:wrap; gap:16px 22px; align-items:center; margin-top:32px; font-size:13px; }
+.actions button { background:var(--text-primary,#111); color:white; padding:11px 22px; cursor:pointer; }
+.actions button:disabled { opacity:.5; }
+.actions a { text-decoration:underline; text-underline-offset:4px; }

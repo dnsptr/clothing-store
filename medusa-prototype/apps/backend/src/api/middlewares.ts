@@ -31,6 +31,13 @@ import { requireUnchangedPaymentCart } from "./store/payment-cart-guard";
 import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSaleablePayment } from "./store/onec-sale-guard";
 import { accountEmailErrorHandler, rejectNativeCustomerRegistration } from "./store/account-email/http";
 
+const requirePaidPickup: typeof requirePaidOrderForFulfillment = async (req, res, next) => {
+  if ((req.validatedBody as { action?: string })?.action === "pickup-ready") {
+    return requirePaidOrderForFulfillment(req, res, next);
+  }
+  next();
+};
+
 /**
  * Штатный роут `/hooks/payment/:provider` объявляет `preserveRawBody`
  * (`@medusajs/medusa/dist/api/hooks/middlewares.js`). Наш роут его перекрывает,
@@ -147,6 +154,7 @@ export default defineMiddlewares({
       method: "POST",
       middlewares: [authorize([{ resource: "stock_location", operation: PolicyOperation.update }]), validateAndTransformBody(UpdateHandoffRegistrySchema)],
     },
+    { matcher: "/store/order-link", method: "POST", middlewares: [requireCheckoutAccess] },
     { matcher: "/store/customer-shipments", method: "GET", middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/carts", method: "POST", middlewares: [requireInlineCartAddresses, requireOnecSaleableAddition] },
     { matcher: "/store/carts/:id", method: "POST", middlewares: [requireInlineCartAddresses] },
@@ -161,7 +169,8 @@ export default defineMiddlewares({
     { matcher: "/admin/orders/:id/carrier/:fulfillment_id", method: "POST", middlewares: [
       authenticate("user", ["session", "bearer"]),
       authorize([{ resource: "order", operation: PolicyOperation.read }, { resource: "order", operation: PolicyOperation.update }]),
-      validateAndTransformBody(z.object({ action: z.enum(["refresh", "waybill"]) }).strict()),
+      validateAndTransformBody(z.object({ action: z.enum(["refresh", "waybill", "pickup-ready"]) }).strict()),
+      requirePaidPickup,
     ] },
     { matcher: "/admin/orders/:id/fulfillments", method: "POST", middlewares: [requirePaidOrderForFulfillment, withFulfillmentHandoffContext] },
     { matcher: "/store/payment-collections", method: "POST", middlewares: [requireCheckoutAccess] },

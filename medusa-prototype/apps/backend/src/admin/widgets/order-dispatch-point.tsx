@@ -49,10 +49,12 @@ const OrderDispatchPoint = ({ data: order }: DetailWidgetProps<AdminOrder>) => {
       window.location.reload();
     } catch (e) { setError(e instanceof Error ? e.message : "Не удалось оформить отправление. Проверьте заказ и кабинет перевозчика перед повтором."); setBusy(false); }
   }
-  if (!loading && !error && !options?.carrier) return null;
+  const pickups = shipments.filter(s => s.reference?.carrier === "pickup");
+  if (!loading && !error && !options?.carrier && !pickups.length) return null;
   return <Container className="space-y-4">
     <Heading level="h2">{shipments.length ? "Отправления" : "Пункт сдачи перевозчику"}</Heading>
     {loading && <p role="status">Загрузка пунктов сдачи…</p>}
+    {!options?.carrier && pickups.map(shipment => <ShipmentActions key={shipment.id} orderId={order.id} shipment={shipment} />)}
     {options?.carrier && <>
       <p className="text-ui-fg-subtle text-sm">{options.carrier === "cdek" ? "СДЭК" : "Яндекс"} · Склад: {options.location_name}. Выбор относится к месту сдачи сотрудником, а не к адресу получателя или складу остатков.</p>
       {options.origin && <p className="text-sm">При оформлении заказа: {options.origin.name} — {options.origin.address} ({options.origin.id}).</p>}

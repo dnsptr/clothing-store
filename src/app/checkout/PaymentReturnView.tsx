@@ -82,7 +82,10 @@ function contentFor(state: PaymentReturnState, recheck: () => void): ReactNode {
             Спасибо за покупку! Мы приступим к сборке заказа.
           </p>
           <ReturnActions>
-            <Link href="/catalog" className={styles.submitBtn}>Продолжить покупки</Link>
+            {state.trackingToken
+              ? <a href={`/order#${state.trackingToken}`} className={styles.submitBtn}>Посмотреть заказ</a>
+              : <Link href="/account#orders" className={styles.submitBtn}>Мои заказы</Link>}
+            <Link href="/catalog">Продолжить покупки</Link>
           </ReturnActions>
         </>
       );

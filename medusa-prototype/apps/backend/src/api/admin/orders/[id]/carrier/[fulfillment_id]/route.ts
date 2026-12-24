@@ -2,7 +2,7 @@ import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/frame
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils";
 import { syncShipment } from "../../../../../../lib/carrier-tracking";
 
-export async function POST(req: AuthenticatedMedusaRequest<{ action: "refresh" | "waybill" }>, res: MedusaResponse) {
+export async function POST(req: AuthenticatedMedusaRequest<{ action: "refresh" | "waybill" | "pickup-ready" }>, res: MedusaResponse) {
   const { id, fulfillment_id } = req.params;
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
   const { data } = await query.graph({

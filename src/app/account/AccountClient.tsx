@@ -6,6 +6,7 @@ import { accountRequest, AccountError, type AccountCustomer, type AccountOrder }
 import { getStoredCartId, useCart } from "../../context/CartContext";
 import { storefrontDataMode } from "../../lib/medusa";
 import { getCartAccessToken } from "../../lib/cartAccess";
+import ShipmentProgress from "../../components/ShipmentProgress";
 import AddressBook from "./AddressBook";
 import styles from "./account.module.css";
 
@@ -230,20 +231,16 @@ function Orders({ onExpired }: { onExpired: () => void }) {
         <span>{money(item.total ?? item.unit_price * item.quantity, order.currency_code)}</span>
       </li>)}
         {order.shipping_total !== null && <li><span>{order.shipping_methods.join(", ") || "Доставка"}</span><span>{money(order.shipping_total, order.currency_code)}</span></li>}
-        {order.shipments?.map((shipment, index) => <li key={index}>
-          <span>{shipment.carrier === "cdek" ? "СДЭК" : "Яндекс Доставка"}<small>{shipment.status}</small></span>
-          {shipment.number && <span>Трек № {shipment.number}</span>}
-          {shipment.url && <a href={shipment.url} target="_blank" rel="noopener noreferrer">Отследить ↗</a>}
-        </li>)}
         {order.discount_total !== null && order.discount_total > 0 && <li><span>Скидка в заказе</span><span>{money(order.discount_total, order.currency_code)}</span></li>}
       </ul>
+      {order.shipments?.map((shipment, index) => <ShipmentProgress key={index} shipment={shipment} />)}
     </details>)}
     {data && data.orders.length < data.count && <button type="button" className={styles.methodButton} disabled={busy} onClick={() => void loadMore()}>{busy ? "Загружаем…" : "Показать ещё"}</button>}
   </section>;
 }
 
 function AccountPanel({ customer, onChange, onLogout }: { customer: AccountCustomer; onChange: (customer: AccountCustomer) => void; onLogout: () => void }) {
-  const [tab, setTab] = useState("profile");
+  const [tab, setTab] = useState(() => typeof window !== "undefined" && window.location.hash === "#orders" ? "orders" : "profile");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");

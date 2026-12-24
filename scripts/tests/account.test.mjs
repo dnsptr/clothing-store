@@ -60,6 +60,17 @@ test('profile updates cannot replace email, customer id or internal metadata',as
   await api.profile('token',{first_name:' Ирина ',last_name:'Петрова',phone:'+7 (999) 123-45-67',email:'attacker@example.com',customer_id:'other',metadata:{admin:true}});
   assert.deepEqual(JSON.parse(calls[0].options.body),{first_name:'Ирина',last_name:'Петрова',phone:'+7 (999) 123-45-67'});
 });
+test('tracking hides cancelled links, keeps checked time and whitelists pickup fields', () => {
+  const cancelled = shared.parseShipment({ carrier: 'yandex', stage: 'cancelled', status: 'Отменено',
+    url: 'https://dostavka.yandex.ru/route/test-id', checked_at: '2026-01-01T10:00:00Z' });
+  assert.equal(cancelled.url, undefined);
+  assert.equal(cancelled.checked_at, '2026-01-01T10:00:00Z');
+  const pickup = shared.parseShipment({ carrier: 'pickup', status: 'Готов к самовывозу', stage: 'ready',
+    store: 'ТЦ «Водный»', phone: 'secret', number: '123', url: 'https://example.test' });
+  assert.deepEqual(JSON.parse(JSON.stringify(pickup)), { carrier: 'pickup', store: 'ТЦ «Водный»', stage: 'ready', status: 'Готов к самовывозу' });
+  assert.equal(shared.parseShipment({ carrier: 'custom', status: 'test' }), null);
+});
+
 test('shipment tracking uses the customer session and exposes only public fields for listed orders', async () => {
   const order = { id: 'order_1', display_id: 1, total: 999, created_at: '2026-11-07T00:00:00Z' };
   const { api, calls } = service([{ body: { orders: [order], count: 1 } }, { body: { shipments: [

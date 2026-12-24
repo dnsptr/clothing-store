@@ -41,6 +41,7 @@ test("consenting initializes once, strips URLs and exports only product fields",
   api.trackMetricaHit("/product/skirt?email=private@example.test#fragment");
   api.trackMetricaHit("/checkout/success?order=secret");
   api.trackMetricaHit("/account");
+  api.trackMetricaHit("/order#sensitive");
   api.trackMetricaHit("//example.test");
   api.trackMetricaProduct("detail", product);
   api.trackMetricaProduct("add", { ...product, quantity: 2, email: "private@example.test" });

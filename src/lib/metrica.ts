@@ -77,7 +77,7 @@ export function initMetrica(): boolean {
 export function trackMetricaHit(path: string) {
   if (!metricaId || typeof window === "undefined" || !initialized || analyticsPreference() !== "analytics") return;
   const cleanPath = path.split(/[?#]/, 1)[0];
-  if (!cleanPath.startsWith("/") || cleanPath.startsWith("//") || /^\/(?:account|checkout|api)(?:\/|$)/.test(cleanPath)) return;
+  if (!cleanPath.startsWith("/") || cleanPath.startsWith("//") || /^\/(?:account|checkout|api|order)(?:\/|$)/.test(cleanPath)) return;
   try { window.ym?.(metricaId, "hit", new URL(cleanPath, window.location.origin).href, { referer: "" }); } catch { /* Analytics must not interrupt navigation. */ }
 }
 
