@@ -1,3 +1,4 @@
+import { checkoutBox } from "../../lib/carrier-packing";
 import { AbstractFulfillmentProviderService, MedusaError } from "@medusajs/framework/utils";
 import type {
   CalculatedShippingOptionPrice,
@@ -63,17 +64,19 @@ export default class YandexDeliveryFulfillmentProviderService extends AbstractFu
     if (optionData["id"] !== YANDEX_OPTION_PVZ) throw new YandexFulfillmentDataError("option");
     const origin = selectHandoffPoint(context.from_location, "yandex");
     const selection = validatePvzSelection(data);
+    const box = checkoutBox();
     const { manifest, places, assessedPriceRub } = buildCartPackages(context.items);
     const points = await this.client.getPickupPoints({ geo_id: selection.geo_id });
     const verified = confirmPvzSelection(data, points);
     const quote = await this.client.calculatePricing({
       sourceStationId: origin.id,
-      destinationStationId: verified.platform_station_id, places, assessedPriceRub,
+      destinationStationId: verified.platform_station_id, places, assessedPriceRub, box,
     });
     return {
       ...verified,
       handoff_origin: origin,
       package_manifest: manifest,
+      ...(box && { packing_box_v1: box }),
       carrier_quote_amount: quote.priceRub,
       carrier_quote_currency: quote.currency,
     };

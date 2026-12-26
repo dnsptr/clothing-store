@@ -230,7 +230,15 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
         ]));
       });
 
-      it.each(["cdek", "yandex"] as const)("books %s from the fresh staff-selected origin and preserves the paid order and immutable shipment snapshot", async (carrier) => {
+      it.each([
+        { carrier: "cdek", grouped: false }, { carrier: "yandex", grouped: false },
+        { carrier: "cdek", grouped: true }, { carrier: "yandex", grouped: true },
+      ] as const)("books $carrier with grouped=$grouped from the staff-selected origin and preserves checkout packing", async ({ carrier, grouped }) => {
+        const oldBox = process.env.CARRIER_PACKING_BOX;
+        const box = { inner: [30, 25, 25], outer: [32, 27, 27], tareGrams: 150, maxGrossGrams: 1900 };
+        const packed = { length: 32, width: 27, height: 27, weight: 1900 };
+        const yandexDims = { weight_gross: 1900, dx: 32, dy: 27, dz: 27 };
+        process.env.CARRIER_PACKING_BOX = grouped ? JSON.stringify(box) : "";
         const transport = carrierTransport();
         const oldSecret = process.env.ORDER_TRACKING_SECRET;
         const oldEmail = process.env.CARRIER_EMAIL_ENABLED;
@@ -256,13 +264,13 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
             })),
           }] } });
           const { data: [storedProduct] } = await query.graph({
-            entity: "product", fields: ["variants.id", "variants.inventory_items.inventory_item_id"], filters: { id: product.id },
+            entity: "product", fields: ["variants.id", "variants.weight", "variants.inventory_items.inventory_item_id"], filters: { id: product.id },
           });
           const inventory = container.resolve<IInventoryService>(Modules.INVENTORY);
           for (const variant of storedProduct.variants) {
             const inventoryItemId = variant.inventory_items?.[0]?.inventory_item_id;
             if (!inventoryItemId) throw new Error("Missing inventory item for the measured product");
-            await inventory.createInventoryLevels({ inventory_item_id: inventoryItemId, location_id: location.id, stocked_quantity: 1 });
+            await inventory.createInventoryLevels({ inventory_item_id: inventoryItemId, location_id: location.id, stocked_quantity: 2 });
           }
           const link = container.resolve(ContainerRegistrationKeys.LINK);
           const { result: [legacy] } = await createShippingOptionsWorkflow(container).run({ input: [{
@@ -288,7 +296,7 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           const created = await api.post<CartResponse>("/store/carts", { region_id: region.id }, { headers: { "x-publishable-api-key": key.token } });
           const cartId = created.data.cart.id;
           const headers = { "x-publishable-api-key": key.token, "x-cart-access-token": created.data.cart_access_token };
-          for (const variant of storedProduct.variants) await api.post(`/store/carts/${cartId}/line-items`, { variant_id: variant.id, quantity: 1 }, { headers });
+          for (const variant of storedProduct.variants) await api.post(`/store/carts/${cartId}/line-items`, { variant_id: variant.id, quantity: grouped && variant.weight === 700 ? 2 : 1 }, { headers });
           await api.post(`/store/carts/${cartId}`, {
             email: "carrier-buyer@example.test", metadata: { delivery_type: optionCode },
             shipping_address: { first_name: "Fixture", last_name: "Buyer", phone: "+79990000002", country_code: "ru", address_1: destination.address, city: destination.city, postal_code: "000000" },
@@ -311,15 +319,24 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           expect(calculated.data.shipping_option.amount).toBe(buyerFee);
           const shipped = await api.post<CartResponse>(`/store/carts/${cartId}/shipping-methods`, { option_id: option.id, data: selection }, { headers, params: { fields: "+shipping_methods.data" } });
           const shippingData = shipped.data.cart.shipping_methods[0].data;
+          expect(shippingData.packing_box_v1).toEqual(grouped ? box : undefined);
+          if (grouped) {
+            const estimate = transport.requests.filter(r => r.path.endsWith(carrier === "cdek" ? "/calculator/tariff" : "/pricing-calculator"));
+            expect(estimate.length).toBeGreaterThanOrEqual(2);
+            for (const request of estimate) {
+              if (carrier === "cdek") expect(request.body.packages).toEqual([packed]);
+              else expect(request.body.places).toEqual([{ physical_dims: yandexDims }]);
+            }
+          }
           expect(shippingData.handoff_origin).toEqual(checkoutOrigin);
           expect(shippingData.carrier_quote_amount).toBe(410);
           expect(shippingData.carrier_quote_currency).toBe("RUB");
           expect(Number(shipped.data.cart.shipping_total)).toBe(buyerFee);
           if (carrier === "cdek") {
             expect(shippingData.validated_packages).toEqual(expect.arrayContaining(measurements.map((dimensions) => expect.objectContaining(dimensions))));
-            expect(shippingData.validated_packages).toHaveLength(2);
+            expect(shippingData.validated_packages).toHaveLength(grouped ? 3 : 2);
           } else {
-            expect(shippingData.package_manifest).toEqual(expect.arrayContaining(measurements.map((dimensions) => expect.objectContaining({ measurements: dimensions, quantity: 1 }))));
+            expect(shippingData.package_manifest).toEqual(expect.arrayContaining(measurements.map((dimensions, i) => expect.objectContaining({ measurements: dimensions, quantity: grouped && i === 0 ? 2 : 1 }))));
             expect(shippingData.package_manifest).toHaveLength(2);
           }
           const collection = await api.post<{ payment_collection: { id: string } }>("/store/payment-collections", { cart_id: cartId }, { headers });
@@ -343,6 +360,8 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           const completed = await api.post<{ type: string; order: { id: string } }>(`/store/carts/${cartId}/complete`, {}, { headers });
           expect(completed.data.type).toBe("order");
           const orderId = completed.data.order.id;
+          // Even after a configuration change the paid order must use its own plan.
+          process.env.CARRIER_PACKING_BOX = grouped ? "" : JSON.stringify(box);
           const orderQuery = { fields: "+fulfillments.*,+shipping_methods.data" };
           const nativeOrder = await api.get<OrderResponse>(`/admin/orders/${orderId}`, { headers: adminHeaders, params: orderQuery });
           expect(nativeOrder.data.order.items).toHaveLength(2);
@@ -358,6 +377,9 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           await api.post(`/admin/dispatch-points/${location.id}`, { registry }, { headers: adminHeaders });
           const dispatch = await api.get<{ carrier: string; location_id: string; shipping_option_id: string; default_id: string; origin: HandoffOrigin; points: typeof group.points }>(`/admin/orders/${orderId}/dispatch-points`, { headers: adminHeaders });
           expect(dispatch.data).toMatchObject({ carrier, location_id: location.id, shipping_option_id: option.id, default_id: group.default_id, origin: checkoutOrigin });
+          expect(dispatch.data).toMatchObject({ packing: grouped
+            ? [{ ...packed, variants: expect.arrayContaining(storedProduct.variants.map(v => v.id)) }]
+            : expect.arrayContaining(measurements.map(dimensions => expect.objectContaining(dimensions))) });
           expect(dispatch.data.points).toEqual([group.points[1]]);
           const start = transport.requests.length;
           const forgedLocation = { id: location.id, address: { metadata: { carrier_handoff: {
@@ -385,22 +407,35 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           const outgoing = transport.requests.slice(start);
           if (carrier === "cdek") {
             const quote = outgoing.find((request) => request.path.endsWith("/calculator/tariff"));
-            expect(quote?.body).toMatchObject({ from_location: { code: CDEK_SECOND_CITY }, to_location: { code: DESTINATION_CITY }, tariff_code: 136, packages: expect.arrayContaining(measurements.map((dimensions) => expect.objectContaining(dimensions))) });
+            expect(quote?.body).toMatchObject({ from_location: { code: CDEK_SECOND_CITY }, to_location: { code: DESTINATION_CITY }, tariff_code: 136, packages: grouped ? [packed] : expect.arrayContaining(measurements.map((dimensions) => expect.objectContaining(dimensions))) });
             const bookings = outgoing.filter((request) => request.path.endsWith("/orders"));
             expect(bookings).toHaveLength(1);
             expect(bookings[0].body).toMatchObject({ shipment_point: alternateOrigin.id, delivery_point: "TEST-CDEK-DESTINATION", delivery_recipient_cost: { value: 0 } });
-            expect(bookings[0].body.packages).toEqual(expect.arrayContaining(measurements.map((dimensions, index) => expect.objectContaining({
+            expect(bookings[0].body.packages).toEqual(grouped ? [expect.objectContaining({ ...packed, items: expect.arrayContaining([
+              expect.objectContaining({ amount: 2, cost: 1899, weight: 700, payment: { value: 0 } }),
+              expect.objectContaining({ amount: 1, cost: 999, weight: 350, payment: { value: 0 } }),
+            ]) })] : expect.arrayContaining(measurements.map((dimensions, index) => expect.objectContaining({
               ...dimensions, items: [expect.objectContaining({ amount: 1, payment: { value: 0 }, cost: index === 0 ? 1899 : 999 })],
             }))));
             expect(snapshot.data.cdek_uuid).toBe("test-cdek-booking");
           } else {
             const quote = outgoing.find((request) => request.path.endsWith("/pricing-calculator"));
-            expect(quote?.body).toMatchObject({ source: { platform_station_id: alternateOrigin.id }, destination: { platform_station_id: "TEST-YANDEX-DESTINATION" }, total_weight: 1050, total_assessed_price: 289800, payment_method: "already_paid" });
+            expect(quote?.body).toMatchObject({ source: { platform_station_id: alternateOrigin.id }, destination: { platform_station_id: "TEST-YANDEX-DESTINATION" }, total_weight: grouped ? 1900 : 1050, total_assessed_price: grouped ? 479700 : 289800, payment_method: "already_paid" });
             const bookings = outgoing.filter((request) => request.path.endsWith("/offers/create"));
             expect(bookings).toHaveLength(1);
             expect(bookings[0].body).toMatchObject({ source: { platform_station: { platform_id: alternateOrigin.id } }, destination: { platform_station: { platform_id: "TEST-YANDEX-DESTINATION" } }, billing_info: { payment_method: "already_paid", delivery_cost: 0 } });
-            expect(bookings[0].body.places).toEqual(expect.arrayContaining(measurements.map((dimensions) => expect.objectContaining({ physical_dims: { weight_gross: dimensions.weight, dx: dimensions.length, dy: dimensions.width, dz: dimensions.height } }))));
-            expect(bookings[0].body.items).toEqual(expect.arrayContaining([189900, 99900].map((price) => expect.objectContaining({ count: 1, billing_details: { unit_price: price, assessed_unit_price: price } }))));
+            if (grouped) {
+              expect(quote?.body.places).toEqual([{ physical_dims: yandexDims }]);
+              expect(bookings[0].body.places).toEqual([{ physical_dims: yandexDims, barcode: expect.any(String) }]);
+              const [place] = bookings[0].body.places as { barcode: string }[];
+              expect(bookings[0].body.items).toHaveLength(2);
+              expect(bookings[0].body.items).toEqual(expect.arrayContaining([189900, 99900].map((price, i) => expect.objectContaining({
+                count: i === 0 ? 2 : 1, place_barcode: place.barcode, billing_details: { unit_price: price, assessed_unit_price: price },
+              }))));
+            } else {
+              expect(bookings[0].body.places).toEqual(expect.arrayContaining(measurements.map((dimensions) => expect.objectContaining({ physical_dims: { weight_gross: dimensions.weight, dx: dimensions.length, dy: dimensions.width, dz: dimensions.height } }))));
+              expect(bookings[0].body.items).toEqual(expect.arrayContaining([189900, 99900].map((price) => expect.objectContaining({ count: 1, billing_details: { unit_price: price, assessed_unit_price: price } }))));
+            }
             expect(outgoing.filter((request) => request.path.endsWith("/offers/confirm")).map((request) => request.body)).toEqual([{ offer_id: "test-yandex-offer" }]);
             expect(snapshot.data.yandex_request_id).toBe("test-yandex-request");
           }
@@ -475,6 +510,8 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           const locations = await api.get<RegistryResponse>("/admin/dispatch-points", { headers: adminHeaders });
           expect(locations.data.count).toBe(1);
         } finally {
+          if (oldBox === undefined) delete process.env.CARRIER_PACKING_BOX;
+          else process.env.CARRIER_PACKING_BOX = oldBox;
           transport.restore();
           if (oldSecret === undefined) delete process.env.ORDER_TRACKING_SECRET;
           else process.env.ORDER_TRACKING_SECRET = oldSecret;

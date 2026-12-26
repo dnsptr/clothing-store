@@ -1,3 +1,5 @@
+import { cdekPackingList } from "../../../../../modules/cdek/fulfillment-data";
+import { yandexPackingList } from "../../../../../modules/yandex-delivery/fulfillment-data";
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils";
 import { objectRecord, readHandoffRegistry, type HandoffCarrier } from "../../../../../lib/carrier-handoff";
@@ -34,7 +36,14 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const location = options[0]?.service_zone?.fulfillment_set?.location;
   if (!location) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Способ доставки не привязан к складу отправления");
   const group = readHandoffRegistry(location)[carrier];
-  res.json({ carrier, location_id: location.id, location_name: location.name,
+  let packing;
+  try {
+    packing = carrier === "cdek" ? cdekPackingList(data) : yandexPackingList(data);
+  } catch {
+    // Older orders without measurements must still allow tracking and cancellation.
+    packing = null;
+  }
+  res.json({ carrier, packing, location_id: location.id, location_name: location.name,
     shipping_option_id: method.shipping_option_id,
     points: group?.points.filter((point) => point.active) ?? [],
     default_id: group?.default_id ?? null, origin: data.handoff_origin ?? null,

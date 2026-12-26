@@ -12,6 +12,7 @@ const emptyEnv = join(dir, "candidate.env");
 const isolated = Object.fromEntries(Object.entries(process.env)
   .filter(([name]) => /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|HOME|USERPROFILE|TEMP|TMP|ProgramFiles|LocalAppData)$/i.test(name)));
 const sample = {
+  CARRIER_PACKING_BOX: JSON.stringify({ inner: [30, 25, 25], outer: [32, 27, 27], tareGrams: 150, maxGrossGrams: 1900 }),
   CDEK_CUSTOMER_RETURN_TARIFF: "42", ORDER_NOTIFICATION_EMAIL: "staff@example.test",
   ORDER_TRACKING_SECRET: "test-only-tracking-secret-0123456789", CARRIER_EMAIL_ENABLED: "true",
   STAFF_AUDIT_ENABLED: "true", STAFF_AUDIT_READER_IDS: "user_fixture",
@@ -69,7 +70,7 @@ try {
   for (const key of [...Object.keys(sample), "SMTP_HOST", "SMTP_PASSWORD", "TELEGRAM_BOT_TOKEN", "TBANK_PASSWORD"]) {
     check(!backend.environment[key] || backend.environment[key] === "false", "Unexpected setting on candidate: " + key);
   }
-  console.log("Compose checks passed: production template, six overrides and isolated candidate.");
+  console.log("Compose checks passed: production template, " + Object.keys(sample).length + " overrides and isolated candidate.");
 } finally {
   rmSync(emptyEnv, { force: true });
   rmdirSync(dir);

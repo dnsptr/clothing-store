@@ -1,3 +1,5 @@
+import { checkoutBox, savedBox, type PackingRow } from "../../lib/carrier-packing";
+import { packedYandex } from "./lib/yandex-client";
 import { createHash } from "node:crypto";
 
 import { z } from "@medusajs/framework/zod";
@@ -177,9 +179,16 @@ export function buildCartPackages(items: unknown) {
   return { manifest, ...expandManifest(manifest) };
 }
 
+export function yandexPackingList(data: Record<string, unknown>): PackingRow[] {
+  const manifest = manifestSchema.parse(data.package_manifest);
+  const variants = new Map(manifest.map(group => [group.groupId, group.variantId]));
+  return packedYandex(expandManifest(manifest).places, savedBox(data)).map(({ dimensions, units }) =>
+    ({ ...dimensions, variants: units.map(unit => variants.get(unit.groupId)!) }));
+}
+
 export function buildPricingParams(stationId: string, items: unknown, sourceStationId: string): YandexPricingParams {
   const { places, assessedPriceRub } = buildCartPackages(items);
-  return { sourceStationId, destinationStationId: stationId, places, assessedPriceRub };
+  return { sourceStationId, destinationStationId: stationId, places, assessedPriceRub, box: checkoutBox() };
 }
 
 export function buildOfferParams(
@@ -251,6 +260,7 @@ export function buildOfferParams(
     comment: selection.comment,
     items: offerItems,
     places: parcel.places,
+    box: savedBox(data),
     assessedPriceRub: parcel.assessedPriceRub,
   };
 }
