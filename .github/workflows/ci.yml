@@ -1,9 +1,6 @@
 name: CI
 
-# Validation pipeline. Runs on every push to main and on every PR targeting main.
-# No deployment happens here — publishing to GitHub Pages is handled solely by
-# deploy-pages.yml (on push to main only), so a push to main produces exactly one
-# CI run and one deploy, while a pull request produces only this CI run.
+# Validation only. Deployment workflows are separate.
 on:
   push:
     branches: [main]
@@ -20,6 +17,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  storefront-journey:
+    name: Storefront journeys and isolated release configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            medusa-prototype/package-lock.json
+      - name: Validate Compose templates without starting services
+        run: npm run check:release
+      - name: Install storefront and offline fixture dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix medusa-prototype --ignore-scripts --no-audit --no-fund
+      - name: Install test browser
+        run: ./node_modules/.bin/playwright install --with-deps chromium --only-shell
+      - name: Exercise signup, checkout, payment returns, tracking and customer returns
+        run: npm run test:e2e -- --reporter=list
+
   frontend:
     name: Frontend (lint, typecheck, build)
     runs-on: ubuntu-latest
