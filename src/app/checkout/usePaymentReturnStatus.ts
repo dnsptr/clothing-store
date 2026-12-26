@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getStoredCartId, useCart } from "@/context/CartContext";
+import { purchaseTrackingEnabled, trackMetricaPurchase } from "@/lib/metrica";
 import { getMedusaPaymentStatus, getPaymentReturnStatus, medusaRequest } from "@/lib/medusa";
 import { getPaymentReturnContext, recordPaymentConfirmation, type PaymentReturnContext } from "@/lib/paymentReturnContext";
 import { getPaymentPollConfig } from "./paymentPollConfig";
@@ -48,15 +49,25 @@ export function usePaymentReturnStatus() {
             setState({ kind: "success" });
             if (context.cartId) {
               // Read the original cart credential before clearCart removes it.
-              void medusaRequest<{ token: string }>("/store/order-link", {
-                method: "POST", body: { cart_id: context.cartId },
+              const options = {
+                method: "POST" as const, body: { cart_id: context.cartId },
                 ...(context.kind === "legacy" ? { cartAccessToken: context.cartAccessToken } : {}),
+              };
+              void medusaRequest<{ token: string }>("/store/order-link", {
+                ...options,
                 signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
               }).then(data => {
                 if (!controller.signal.aborted && typeof data.token === "string" && /^[\w-]{64,256}$/.test(data.token)) {
                   setState({ kind: "success", trackingToken: data.token });
                 }
               }).catch(() => { /* Email and account remain available independently. */ });
+              if (purchaseTrackingEnabled()) {
+                void medusaRequest<{ purchase: unknown }>("/store/order-purchase", {
+                  ...options, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+                }).then(data => {
+                  if (!controller.signal.aborted) return trackMetricaPurchase(data.purchase);
+                }).catch(() => { /* Analytics cannot affect checkout or order tracking. */ });
+              }
             }
             if (context.cartId && getStoredCartId() === context.cartId) clearCartRef.current();
             return;

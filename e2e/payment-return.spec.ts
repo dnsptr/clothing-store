@@ -20,6 +20,53 @@ test.describe("Payment Return UI", () => {
     await resetFixture(request, FIXTURE_URL);
   });
 
+  for (const consent of ["necessary", "analytics"]) {
+    test(`paid order reports a single private purchase only with consent (${consent})`, async ({ page }) => {
+      const credential = "P".repeat(132);
+      await page.addInitScript(({ choice, token, cartId, access }) => {
+        localStorage.setItem("mm-analytics-consent-v1", choice);
+        sessionStorage.setItem("clothing-store-payment-return", JSON.stringify({ cartId, returnToken: token }));
+        localStorage.setItem("clothing-store-cart-access", JSON.stringify({ [cartId]: access }));
+      }, { choice: consent, token: credential, cartId: RETURN_CARTS.ready, access: FIXTURE_CART_ACCESS_TOKEN });
+      const reads: string[] = [];
+      const scriptUrls: string[] = [];
+      await page.route("https://mc.yandex.ru/**", async route => {
+        scriptUrls.push(route.request().url());
+        await route.fulfill({ contentType: "application/javascript", body: "/* offline */" });
+      });
+      await page.route("**/store/payment-return", route => route.fulfill({ json: { payment: "confirmed", order: "ready" } }));
+      await page.route("**/store/order-link", route => route.fulfill({ json: { token: "L".repeat(100) } }));
+      await page.route("**/store/order-purchase", async route => {
+        const req = route.request();
+        expect(req.postDataJSON()).toEqual({ cart_id: RETURN_CARTS.ready });
+        expect(req.headers()["x-cart-access-token"]).toBe(FIXTURE_CART_ACCESS_TOKEN);
+        reads.push(req.method());
+        await route.fulfill({ json: { purchase: {
+          id: "mm-84", revenue: 2249, products: [{ id: "prod_baseline", price: 1899, quantity: 1 }],
+          unexpected: "private@example.test",
+        } } });
+      });
+      await page.goto(`${APP_URL}/checkout/success?mm_return=${credential}`);
+      await expect(page.getByRole("link", { name: "Посмотреть заказ" })).toBeVisible();
+      await expect(page).toHaveURL(`${APP_URL}/checkout/success`);
+      const queue = () => page.evaluate(() => window.mmEcommerce ?? []);
+      if (consent === "analytics") {
+        await expect.poll(queue).toEqual([{ ecommerce: { currencyCode: "RUB",
+          purchase: { actionField: { id: "mm-84", revenue: 2249 }, products: [{ id: "prod_baseline", price: 1899, quantity: 1 }] },
+        } }]);
+        expect(reads).toEqual(["POST"]);
+      } else {
+        expect(await queue()).toEqual([]);
+        expect(reads).toEqual([]);
+        expect(scriptUrls).toEqual([]);
+      }
+      await page.reload();
+      await expect(page.getByRole("heading", { name: /Оплата прошла успешно/ })).toBeVisible();
+      if (consent === "analytics") await expect.poll(() => reads.length).toBe(2);
+      expect(await queue()).toEqual([]);
+    });
+  }
+
   test("a return from a different device checks only the linked attempt, including after reload", async ({ page }) => {
     const token = "R".repeat(132);
     const reads: unknown[] = [];

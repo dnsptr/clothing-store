@@ -86,6 +86,52 @@ export function trackCheckoutStart() {
   try { window.ym?.(metricaId, "reachGoal", "checkout_start"); return true; } catch { return false; }
 }
 
+const reported = new Set<string>();
+
+export function purchaseTrackingEnabled() {
+  return Boolean(metricaId && analyticsPreference() === "analytics");
+}
+
+// Only project known fields from the authenticated purchase response. Never
+// forward arbitrary order data or the payment/cart credentials to the counter.
+export async function trackMetricaPurchase(value: unknown): Promise<boolean> {
+  if (!purchaseTrackingEnabled() || !value || typeof value !== "object") return false;
+  const { id, revenue, products } = value as Record<string, unknown>;
+  if (typeof id !== "string" || !/^mm-[1-9]\d{0,15}$/.test(id) ||
+      typeof revenue !== "number" || !Number.isFinite(revenue) || revenue <= 0 ||
+      !Array.isArray(products) || !products.length) return false;
+  const lines: Array<{ id: string; price: number; quantity: number }> = [];
+  for (const product of products) {
+    if (!product || typeof product !== "object") return false;
+    const { id, price, quantity } = product;
+    if (typeof id !== "string" || !/^prod_[\w-]{1,100}$/.test(id) ||
+        typeof price !== "number" || !Number.isFinite(price) || price < 0 ||
+        !Number.isSafeInteger(quantity) || quantity <= 0) return false;
+    lines.push({ id, price, quantity });
+  }
+  const storageKey = "mm-purchases-v1-" + metricaId;
+  const send = () => {
+    if (!purchaseTrackingEnabled() || reported.has(id)) return false;
+    let recent: string[] = [];
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(saved)) recent = saved.filter(item => typeof item === "string" && /^mm-[1-9]\d{0,15}$/.test(item));
+    } catch { /* Memory still protects this page if storage is unavailable. */ }
+    if (recent.includes(id) || !initMetrica() || !window.mmEcommerce) return false;
+    window.mmEcommerce.push({ ecommerce: {
+      currencyCode: "RUB",
+      purchase: { actionField: { id, revenue }, products: lines },
+    } });
+    reported.add(id);
+    try { window.localStorage.setItem(storageKey, JSON.stringify([...recent.slice(-99), id])); } catch { /* Best effort. */ }
+    return true;
+  };
+  try {
+    const locks = window.navigator?.locks;
+    return locks ? await locks.request(storageKey, send) : send();
+  } catch { return false; }
+}
+
 export function trackMetricaProduct(action: "detail" | "add", product: { id: string; name: string; price: number; category?: string; quantity?: number }) {
   if (!product.id || !product.name || !Number.isFinite(product.price) || product.price < 0 || !initMetrica()) return false;
   try {

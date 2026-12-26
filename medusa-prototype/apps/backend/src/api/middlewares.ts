@@ -179,6 +179,7 @@ export default defineMiddlewares({
       validateAndTransformBody(returnActions),
       authorizeSettlement,
     ] },
+    { matcher: "/store/order-purchase", method: "POST", middlewares: [requireCheckoutAccess] },
     { matcher: "/store/order-link", method: "POST", middlewares: [requireCheckoutAccess] },
     { matcher: "/store/customer-shipments", method: "GET", middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/carts", method: "POST", middlewares: [requireInlineCartAddresses, requireOnecSaleableAddition] },

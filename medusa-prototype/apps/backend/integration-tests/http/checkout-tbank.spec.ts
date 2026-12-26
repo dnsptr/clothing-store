@@ -318,6 +318,9 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
           expect(premature.status).toBe(409);
           const pendingStatus = await api.get(`/store/payment-status/${cartId}`, { headers });
           expect(pendingStatus.data).toEqual({ payment: "pending", order: "pending" });
+          const purchase = (access: Record<string, string>) => api.post("/store/order-purchase", { cart_id: cartId },
+            { headers: access, validateStatus: () => true });
+          expect((await purchase(headers)).status).toBe(404);
           const { data: prematureOrders } = await query.graph({
             entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId },
           });
@@ -386,10 +389,18 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
           expect(payments).toHaveLength(1);
           expect(payments[0].captured_at).toBeTruthy();
           expect(status.data).toEqual({ payment: "confirmed", order: "ready" });
+          const sale = await purchase(headers);
+          expect(sale.status).toBe(200);
+          expect(sale.data).toEqual({ purchase: {
+            id: expect.stringMatching(/^mm-\d+$/), revenue: amountKopecks / 100,
+            products: [{ id: product.id, quantity: 1, price: (amountKopecks - 35000) / 100 }],
+          } });
+          expect((await purchase(headers)).data).toEqual(sale.data);
           const otherCart = await api.post("/store/carts", { region_id: region.id }, {
             headers: { "x-publishable-api-key": key.token },
           });
           const foreignHeaders = { "x-publishable-api-key": key.token, "x-cart-access-token": otherCart.data.cart_access_token };
+          expect((await purchase(foreignHeaders)).status).toBe(404);
           for (const path of [`/store/orders/${orders[0].order_id}`, `/store/payment-status/${cartId}`]) {
             const denied = await api.get(path, { headers: foreignHeaders, validateStatus: () => true });
             expect(denied.status).toBe(404);
