@@ -4,6 +4,7 @@ const APPROVED_TBANK_PAYMENT_HOSTNAMES = new Set([
   "securepay.tinkoff.ru",
   "rest-api-test.tinkoff.ru",
   "pay.tbank-online.com",
+  "pay.linksecurepayment.com",
 ]);
 
 const REPLACEABLE_TBANK_SESSION_STATUSES = new Set(["error", "canceled"]);
@@ -16,7 +17,7 @@ const REDIRECTABLE_TBANK_SESSION_STATUSES = new Set([
 
 export type TbankSessionDecision =
   | { readonly kind: "create" }
-  | { readonly kind: "redirect"; readonly paymentUrl: string }
+  | { readonly kind: "redirect"; readonly paymentUrl: string; readonly returnToken?: string }
   | { readonly kind: "reject"; readonly message: string };
 
 export type DeliveryQuoteConfirmation = {
@@ -108,5 +109,6 @@ export function decideTbankSession(
       message: "Ссылка существующей платёжной сессии недействительна. Новый платёж не был создан.",
     };
   }
-  return { kind: "redirect", paymentUrl };
+  const returnToken = session.data.returnToken;
+  return { kind: "redirect", paymentUrl, returnToken: typeof returnToken === "string" ? returnToken : undefined };
 }

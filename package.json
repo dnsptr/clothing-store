@@ -9,6 +9,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "check:release": "node scripts/check-release.mjs",
+    "test:e2e": "playwright test",
     "test": "npm run test:catalog && npm run test:delivery && npm run test:account && npm run test:content && npm run test:metrica",
     "test:content": "node --test scripts/tests/site-content.test.mjs && node scripts/export-site-content-defaults.mjs --check",
     "test:account": "node --test scripts/tests/account.test.mjs",
@@ -25,6 +27,8 @@
     "integrations:check:pochta": "node --env-file=medusa-prototype/apps/backend/.env.integrations.local medusa-prototype/scripts/check-pochta.mjs"
   },
   "dependencies": {
+    "leaflet": "^1.9.4",
+    "leaflet.markercluster": "^1.5.3",
     "next": "16.4.5",
     "picomatch": "file:medusa-prototype/vendor/picomatch",
     "react": "19.3.1",
@@ -32,6 +36,8 @@
   },
   "devDependencies": {
     "@playwright/test": "1.65.0",
+    "@types/leaflet": "^1.9.23",
+    "@types/leaflet.markercluster": "^1.5.6",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -42,7 +48,8 @@
   "overrides": {
     "picomatch": "file:medusa-prototype/vendor/picomatch",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.5"
-    }
+      "minimatch": "11.0.22"
+    },
+    "cross-spawn@7": "7.1.2"
   }
 }

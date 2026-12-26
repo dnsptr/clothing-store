@@ -31,6 +31,85 @@ describe("CdekClient", () => {
     jest.useRealTimers();
   });
 
+  it("reads a waybill and rejects the status of a different CDEK shipment", async () => {
+    const entity = {
+      uuid: "shipment-1", cdek_number: "123456789",
+      statuses: [{ code: "ACCEPTED", name: "Принят", date_time: "2026-12-01T10:00:00+03:00" }],
+    };
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce(Response.json({ access_token: "mock-token", expires_in: 3600 }))
+      .mockResolvedValueOnce(Response.json({ entity }))
+      .mockResolvedValueOnce(Response.json({ entity }));
+    const client = new CdekClient(TEST_OPTIONS);
+    await expect(client.getOrder("shipment-1")).resolves.toMatchObject({
+      uuid: "shipment-1", cdek_number: "123456789", status: "ACCEPTED",
+    });
+    await expect(client.getOrder("shipment-2")).rejects.toThrow(CdekApiError);
+  });
+
+  const credentials = () => Response.json({ access_token: "mock-token", expires_in: 3600 });
+  const shipment = (code: string) => Response.json({ entity: { uuid: "shipment-1", statuses: [
+    { code, date_time: "2026-01-02T10:00:00+0300" }, { code: "CREATED", date_time: "2026-01-01T10:00:00Z" },
+  ] } });
+
+  it("requests only the original shipment's client return and rejects ambiguous identities", async () => {
+    const response = (uuid: string, linked?: string) => Response.json({
+      entity: { uuid },
+      requests: [{ request_uuid: "request-1", type: "CREATE", state: "ACCEPTED", date_time: "2026-12-25T10:00:00Z" }],
+      related_entities: linked ? [{ type: "return_order", uuid: linked }] : [],
+    });
+    global.fetch = jest.fn().mockResolvedValueOnce(credentials())
+      .mockResolvedValueOnce(response("return-1"))
+      .mockResolvedValueOnce(response("original-1", "return-2"))
+      .mockResolvedValueOnce(response("original-1"))
+      .mockResolvedValueOnce(response("return-1", "return-2"));
+    const client = new CdekClient(TEST_OPTIONS);
+    await expect(client.registerCustomerReturn("original-1", 42)).resolves.toBe("return-1");
+    expect(global.fetch).toHaveBeenLastCalledWith(TEST_OPTIONS.apiBaseUrl + "/orders/original-1/clientReturn",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ tariff_code: 42 }) }));
+    await expect(client.registerCustomerReturn("original-1", 42)).resolves.toBe("return-2");
+    await expect(client.registerCustomerReturn("original-1", 42)).rejects.toThrow(CdekApiError);
+    await expect(client.registerCustomerReturn("original-1", 42)).rejects.toThrow(CdekApiError);
+  });
+
+  it("does not delete an order that has already moved, regardless of history order", async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce(credentials()).mockResolvedValueOnce(shipment("DELIVERED"));
+    await expect(new CdekClient(TEST_OPTIONS).cancelOrder("shipment-1")).rejects.toThrow(CdekApiError);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not resend a deletion when the carrier has already removed the shipment", async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce(credentials()).mockResolvedValueOnce(shipment("REMOVED"));
+    await new CdekClient(TEST_OPTIONS).cancelOrder("shipment-1");
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["wrong", "shipment-1"])("rejects foreign or unconfirmed deletion for %s", async (uuid) => {
+    global.fetch = jest.fn().mockResolvedValueOnce(credentials()).mockResolvedValueOnce(shipment("CREATED"))
+      .mockResolvedValueOnce(Response.json({ entity: { uuid }, requests: [
+        { request_uuid: "request-id", type: "DELETE", state: "ACCEPTED", date_time: "2026-01-01T11:00:00Z" },
+      ] })).mockResolvedValueOnce(shipment("CREATED")).mockResolvedValueOnce(shipment("CREATED"));
+    await expect(new CdekClient(TEST_OPTIONS).cancelOrder("shipment-1")).rejects.toThrow(CdekApiError);
+    expect((global.fetch as jest.Mock).mock.calls.filter(([, options]) => options.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("does not download a different order's PDF or follow an upstream URL", async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce(credentials()).mockResolvedValueOnce(Response.json({
+      entity: { uuid: "print-id", orders: [{ order_uuid: "other" }], url: "https://example.org",
+        statuses: [{ code: "READY", date_time: "2026-01-02T00:00:00Z" }] },
+    }));
+    await expect(new CdekClient(TEST_OPTIONS).readWaybill("order", "print-id")).rejects.toThrow(CdekApiError);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects an invalid file even after READY", async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce(credentials()).mockResolvedValueOnce(Response.json({
+      entity: { uuid: "print-id", orders: [{ order_uuid: "order" }],
+        statuses: [{ code: "READY", date_time: "2026-01-02T00:00:00Z" }] },
+    })).mockResolvedValueOnce(new Response("<html>error</html>"));
+    await expect(new CdekClient(TEST_OPTIONS).readWaybill("order", "print-id")).rejects.toThrow("Invalid CDEK PDF");
+  });
+
   it("obtains and caches OAuth token", async () => {
     let tokenRequests = 0;
     const userAgents: string[] = [];

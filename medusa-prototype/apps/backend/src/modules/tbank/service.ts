@@ -39,6 +39,7 @@ import type {
 
 import { TBankApiError, TBankClient, type TBankGetStateResult } from "./lib/client";
 import { rublesToKopecks } from "./lib/money";
+import { issuePaymentReturn, paymentReturnUrl } from "./lib/payment-return";
 import { TBankReceiptSource, type ReceiptQuery } from "./lib/receipt-source";
 import { isStrongReceiptSnapshotSecret } from "./lib/receipt-snapshot";
 import { TBankAttemptPersistenceError } from "./errors";
@@ -154,6 +155,7 @@ export type CartSnapshot = {
 /** Данные, которые провайдер хранит в `data` платёжной сессии. */
 export type TBankSessionData = {
   paymentId?: string;
+  returnToken?: string;
   paymentUrl?: string;
   orderId?: string;
   status?: string;
@@ -475,6 +477,9 @@ export class TBankPaymentProviderService extends AbstractPaymentProvider<TBankOp
       receipt,
       snapshotEnvelope,
     } = receiptResolution;
+    const returnToken = issuePaymentReturn(this.options_, cartId, sessionId);
+    const successUrl = paymentReturnUrl(this.options_.successUrl, returnToken);
+    const failUrl = paymentReturnUrl(this.options_.failUrl, returnToken);
     const hold = await this.checkoutHolds_.acquirePaymentHold(sessionId, cartId);
     const expiresAt = new Date(hold.expires_at);
     if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() - Date.now() < 60_000) {
@@ -515,8 +520,8 @@ export class TBankPaymentProviderService extends AbstractPaymentProvider<TBankOp
       const result = await this.client_.init({
         orderId: sessionId,
         amountKopecks,
-        successUrl: this.options_.successUrl,
-        failUrl: this.options_.failUrl,
+        successUrl,
+        failUrl,
         notificationUrl: this.options_.notificationUrl,
         receipt,
         redirectDueDate: paymentExpiresAt,
@@ -547,6 +552,7 @@ export class TBankPaymentProviderService extends AbstractPaymentProvider<TBankOp
       const data: TBankSessionData = {
         paymentId: String(result.PaymentId),
         paymentUrl: result.PaymentURL,
+        returnToken,
         orderId: sessionId,
         status: result.Status ?? "NEW",
         attemptId,

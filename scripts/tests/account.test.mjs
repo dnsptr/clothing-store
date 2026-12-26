@@ -27,6 +27,18 @@ function service(responses, settings = env) {
   return {api,calls};
 }
 
+test('returns use the session and only forward the selected items, reason and method',async()=>{
+  const {api,calls}=service([{body:{available:[],cases:[]}},{body:{request:{id:'rma_1'}}},{status:409,body:{}}]);
+  await assert.rejects(api.returns('token','order_1&override=true'),e=>e.status===404);
+  await api.returns('token','order_1');
+  const input={key:'once',method:'store',items:[{id:'item_1',quantity:1,reason:'fit',price:1}],customer_id:'other',status:'refunded'};
+  await api.returns('token','order_1',input);
+  assert.equal(calls[0].url,'https://api.test/store/customer-returns?order_id=order_1');
+  assert.equal(calls[1].options.headers.Authorization,'Bearer token');
+  assert.deepEqual(JSON.parse(calls[1].options.body),{order_id:'order_1',key:'once',method:'store',items:[{id:'item_1',quantity:1,reason:'fit'}]});
+  await assert.rejects(api.returns('token','order_1',input),e=>e.status===409);
+});
+
 test('registration validates consent, matching passwords and name before contacting Medusa',async()=>{
   for(const input of [{...signup,consent:false},{...signup,password_confirmation:'different'},{...signup,password:'short',password_confirmation:'short'},{...signup,first_name:''}]) {
     const {api,calls}=service([]);
@@ -60,6 +72,35 @@ test('profile updates cannot replace email, customer id or internal metadata',as
   await api.profile('token',{first_name:' Ирина ',last_name:'Петрова',phone:'+7 (999) 123-45-67',email:'attacker@example.com',customer_id:'other',metadata:{admin:true}});
   assert.deepEqual(JSON.parse(calls[0].options.body),{first_name:'Ирина',last_name:'Петрова',phone:'+7 (999) 123-45-67'});
 });
+test('tracking hides cancelled links, keeps checked time and whitelists pickup fields', () => {
+  const cancelled = shared.parseShipment({ carrier: 'yandex', stage: 'cancelled', status: 'Отменено',
+    url: 'https://dostavka.yandex.ru/route/test-id', checked_at: '2026-01-01T10:00:00Z' });
+  assert.equal(cancelled.url, undefined);
+  assert.equal(cancelled.checked_at, '2026-01-01T10:00:00Z');
+  const pickup = shared.parseShipment({ carrier: 'pickup', status: 'Готов к самовывозу', stage: 'ready',
+    store: 'ТЦ «Водный»', phone: 'secret', number: '123', url: 'https://example.test' });
+  assert.deepEqual(JSON.parse(JSON.stringify(pickup)), { carrier: 'pickup', store: 'ТЦ «Водный»', stage: 'ready', status: 'Готов к самовывозу' });
+  assert.equal(shared.parseShipment({ carrier: 'custom', status: 'test' }), null);
+});
+
+test('shipment tracking uses the customer session and exposes only public fields for listed orders', async () => {
+  const order = { id: 'order_1', display_id: 1, total: 999, created_at: '2026-11-07T00:00:00Z' };
+  const { api, calls } = service([{ body: { orders: [order], count: 1 } }, { body: { shipments: [
+    { order_id: order.id, carrier: 'cdek', status: 'В пути', number: '123456789', data: { private: true } },
+    { order_id: order.id, carrier: 'yandex', status: 'В пути', url: 'https://dostavka.yandex.ru/route/test-id' },
+    { order_id: order.id, carrier: 'yandex', status: 'Принято', url: 'https://dostavka.yandex.ru.example.org/route/test', number: '123' },
+    { order_id: 'order_2', carrier: 'cdek', status: 'В пути', number: '456' },
+  ] } }]);
+  const result = await api.orders('customer-token', 0);
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer customer-token');
+  assert.equal(calls[1].url, 'https://api.test/store/customer-shipments?ids=order_1');
+  assert.deepEqual(JSON.parse(JSON.stringify(result.orders[0].shipments)), [
+    { carrier: 'cdek', status: 'В пути', number: '123456789' },
+    { carrier: 'yandex', status: 'В пути', url: 'https://dostavka.yandex.ru/route/test-id' },
+    { carrier: 'yandex', status: 'Принято' },
+  ]);
+});
+
 test('orders are requested through the authenticated customer endpoint, without caller-provided customer filters',async()=>{
   const {api,calls}=service([{body:{orders:[{id:'order_1',display_id:1,created_at:'2026-11-07T00:00:00Z',total:1990,currency_code:'rub',status:'pending',metadata:{private:true},items:[]}],count:1}}]);
   const result=await api.orders('customer-token',0);assert.equal(result.orders[0].metadata,undefined);

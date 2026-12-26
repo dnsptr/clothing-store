@@ -353,6 +353,16 @@ curl http://127.0.0.1:9000/health
 curl https://api.mariomikke.shop/health
 ```
 
+## Настройки заказов перед запуском
+
+Проверяйте настройки на тестовых данных. Запись значений в шаблон не меняет работающий сервер.
+
+- Укажите адрес магазина в `ORDER_NOTIFICATION_EMAIL` для новых заказов, возвратов и проблем с доставкой. Проверьте два разных ящика, покупателя и магазина.
+- Для гостевых ссылок укажите публичный HTTPS-адрес витрины в `STOREFRONT_URL` и независимый случайный `ORDER_TRACKING_SECRET` длиной от 32 символов. Смена секрета аннулирует выданные ссылки.
+- Включайте `CARRIER_EMAIL_ENABLED=true` после проверки SMTP и гостевой страницы. Этот флаг управляет письмами об этапах доставки. Письма о заказе и возврате настраиваются отдельно.
+- Оставьте `CDEK_CUSTOMER_RETURN_TARIFF` пустым до согласования тарифа с перевозчиком. [Порядок возврата и ограничения](../docs/CUSTOMER_ACCOUNT.md).
+- Для [журнала сотрудников](../docs/STAFF_OPERATIONS.md) проверьте миграции и список читателей `STAFF_AUDIT_READER_IDS` до включения `STAFF_AUDIT_ENABLED`. Изолированный контур `compose.candidate.yml` не получает рабочие параметры.
+
 ## SMTP: проверка реальной доставки письма
 
 Без `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` и `SMTP_FROM` Medusa использует
@@ -1566,6 +1576,19 @@ The bounded consumer regression runs from the repository root:
 `PICOMATCH_TEST_ROOT=medusa-prototype`. A successful trusted CI build and
 the isolated Admin rehearsal remain release requirements.
 
+## Scheduler dependencies
+
+BullMQ 5.13 and node-schedule 2 still call the v4 `parseExpression` function.
+The latter also loads `cron-parser/lib/date` and compares its instances.
+`vendor/cron-compat` forwards both entry points to the same pinned v5 parser.
+The npm override applies only to v4 requests. Medusa's own v5 consumers use
+the upstream package directly. Keep the adapter in the Docker build context
+and in the runtime image, since npm links it from `node_modules`.
+
+When upgrading these consumers, run `scheduler-compat.unit.spec.ts` with
+the backend unit suite. Remove the adapter and the matching Docker copies
+once both consumers support the upstream API directly.
+
 ## Upgrading older databases and complete rollback inputs
 
 Rehearse upgrades on a protected copy of the current database, not only an empty
@@ -1613,9 +1636,10 @@ never repeat an ambiguous charge or refund with new identifiers.
 
 `RedirectDueDate` must use whole seconds with an explicit timezone, for example
 `2026-11-18T08:10:00+00:00`; strip ISO milliseconds without extending the reserved
-payment window. The exact HTTPS host `pay.linksecurepayment.com` is accepted
-alongside the existing bank hosts; lookalike suffixes, credentials and nonstandard
-ports remain forbidden. See https://developer.tbank.ru/eacq/api/init.
+payment window. The exact HTTPS host `pay.linksecurepayment.com`, observed in a
+live `Init` response, must be accepted by both Medusa and the storefront.
+Lookalike suffixes, credentials and nonstandard ports remain forbidden.
+See https://developer.tbank.ru/eacq/api/init.
 A successful `Init` or error `309` establishes neither a captured sale nor
 successful fiscalization. Verify the native order, bank capture and authentic
 income/return fiscal receipts separately.

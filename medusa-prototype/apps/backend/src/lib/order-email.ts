@@ -56,6 +56,7 @@ export type ShopContacts = {
   name?: string | null;
   email?: string | null;
   url?: string | null;
+  trackingUrl?: string;
 };
 
 const DEFAULT_SHOP_NAME = "Mario Mikke";
@@ -189,6 +190,7 @@ export function buildOrderEmailText(order: OrderForEmail, shop: ShopContacts = {
     lines.push(`  ${recipient}`);
   }
 
+  if (shop.trackingUrl) lines.push("", "Статус заказа (ссылка на 30 дней)", shop.trackingUrl);
   lines.push("", "Что дальше:", `  ${WHAT_NEXT}`, "", CONTACT_INVITE, "", ...signatureLines(shop));
 
   return lines.join("\n");
@@ -284,6 +286,7 @@ export function buildOrderEmailHtml(order: OrderForEmail, shop: ShopContacts = {
     totalsRow("Итого", order.total, true),
     "</tbody></table>",
     `<p><strong>Доставка</strong><br />${deliveryLines}</p>`,
+    shop.trackingUrl ? `<p><a href="${esc(shop.trackingUrl)}">Посмотреть статус заказа</a> · ссылка действует 30 дней</p>` : "",
     `<p><strong>Что дальше</strong><br />${esc(WHAT_NEXT)}</p>`,
     `<p>${esc(CONTACT_INVITE)}</p>`,
     `<p>${signature}</p>`,

@@ -4,5 +4,6 @@ import { PaymentReturnView } from "./PaymentReturnView";
 import { usePaymentReturnStatus } from "./usePaymentReturnStatus";
 
 export default function PaymentReturnClient() {
-  return <PaymentReturnView state={usePaymentReturnStatus()} />;
+  const { state, recheck } = usePaymentReturnStatus();
+  return <PaymentReturnView state={state} recheck={recheck} />;
 }

@@ -1209,6 +1209,20 @@ export type MedusaPaymentStatus =
   | { readonly payment: "failed"; readonly order: "pending" }
   | { readonly payment: "confirmed"; readonly order: "pending" | "ready" };
 
+export async function getPaymentReturnStatus(token: string, signal: AbortSignal): Promise<MedusaPaymentStatus | null> {
+  try {
+    return await medusaRequest("/store/payment-return", {
+      method: "POST",
+      body: { token },
+      signal,
+      parse: parsePaymentStatusResponse,
+    });
+  } catch (error) {
+    if (error instanceof MedusaRequestError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export async function getMedusaPaymentStatus(
   cartId: string,
   signal?: AbortSignal,

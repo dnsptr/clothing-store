@@ -180,7 +180,12 @@ describe("CDEK Resilience, Limits & Boundary Tests", () => {
   });
 
   describe("Cancellation", () => {
-    it("rejects cancellation until a verified carrier operation is modeled", async () => {
+    it("cancels a local pickup without calling a carrier", async () => {
+      const service = new CdekFulfillmentProviderService({}, TEST_OPTIONS);
+      await expect(service.cancelFulfillment({ delivery_mode: "pickup", pickup_store_id: "store_1" })).resolves.toBeUndefined();
+    });
+
+    it("rejects malformed or nested pickup data", async () => {
       const service = new CdekFulfillmentProviderService({}, TEST_OPTIONS);
       await expect(service.cancelFulfillment({
         data: { delivery_mode: "pickup", store: "ТЦ «Водный»" },

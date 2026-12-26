@@ -1,0 +1,8 @@
+{
+  "name": "@mario-mikke/cron-compat",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "cron-parser-v5": "npm:cron-parser@5.11.0"
+  }
+}

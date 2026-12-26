@@ -43,21 +43,22 @@ const CART_INVENTORY_FIELDS = [
   "items.variant.inventory_items.inventory.location_levels.stock_locations.sales_channels.id",
 ];
 
+type StockRequest = { quantity: number; locations: string[] };
+
 async function requestsForCart(query: ReceiptQuery, cartId: string) {
   const { data } = await query.graph<InventoryCart>({ entity: "cart", fields: CART_INVENTORY_FIELDS, filters: { id: cartId } });
   const cart = data[0];
   if (data.length !== 1 || cart?.id !== cartId || !cart.items?.length || !cart.sales_channel_id) {
     throw new MedusaError(MedusaError.Types.INVALID_DATA, "checkout: корзина для онлайн-резерва не найдена");
   }
-  const requests = new Map<string, { quantity: number; locations: string[] }>();
+  const requests = new Map<string, StockRequest>();
   for (const item of cart.items) {
     if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0 || !item.variant) {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "checkout: некорректная позиция онлайн-резерва");
     }
-    if (!item.variant.manage_inventory || item.variant.allow_backorder) continue;
-    if (!item.variant.inventory_items?.length) {
-      throw new MedusaError(MedusaError.Types.INVALID_DATA, "checkout: товар не связан с учётом остатков");
-    }
+    // A partial hold would let the bank collect payment for unreserved items.
+    if (item.variant.manage_inventory !== true || item.variant.allow_backorder !== false ||
+        !item.variant.inventory_items?.length) return null;
     for (const inventoryItem of item.variant.inventory_items) {
       const quantity = Number(inventoryItem.required_quantity) * item.quantity;
       if (!Number.isSafeInteger(quantity) || quantity <= 0) {
@@ -78,11 +79,10 @@ async function requestsForCart(query: ReceiptQuery, cartId: string) {
 
 async function findAllocations(
   { inventory, ledger }: AllocationDependencies,
-  requests: Awaited<ReturnType<typeof requestsForCart>>,
+  requests: ReadonlyMap<string, StockRequest>,
   now: Date,
 ): Promise<HoldAllocation[] | null> {
   const inventoryIds = [...requests.keys()].sort();
-  if (!inventoryIds.length) return [];
   const levels = await inventory.listInventoryLevels({ inventory_item_id: inventoryIds }, { take: null });
   const held = await ledger.heldQuantities(inventoryIds, now);
   const allocations: HoldAllocation[] = [];
@@ -117,6 +117,7 @@ export async function inspectCheckoutStock(
   const now = new Date();
   if ((await dependencies.ledger.listOpenCartHolds(cartId, now)).length) return "existing_attempt";
   const requests = await requestsForCart(dependencies.query, cartId);
+  if (!requests) return "insufficient_stock";
   return await findAllocations(dependencies, requests, now) === null ? "insufficient_stock" : "available";
 }
 
@@ -127,12 +128,15 @@ export async function acquireOnlineHold(
 ) {
   const { query, locking, ledger } = dependencies;
   const initial = await requestsForCart(query, cartId);
+  if (!initial) {
+    throw new MedusaError(MedusaError.Types.NOT_ALLOWED, "checkout: товар недоступен для резерва", MedusaError.Codes.INSUFFICIENT_INVENTORY);
+  }
   const inventoryIds = Array.from(initial.keys()).sort();
   // Same plain inventory-item keys as Medusa reserveInventoryStep. The cart
   // key additionally serializes two different payment sessions for one cart.
   return locking.execute([`checkout-hold:cart:${cartId}`, ...inventoryIds], async () => {
     const requests = await requestsForCart(query, cartId);
-    if (requests.size !== initial.size || Array.from(requests.keys()).some((id) => !initial.has(id))) {
+    if (!requests || requests.size !== initial.size || Array.from(requests.keys()).some((id) => !initial.has(id))) {
       throw new MedusaError(MedusaError.Types.CONFLICT, "checkout: состав корзины изменился при резервировании");
     }
     const now = new Date();

@@ -1,0 +1,10 @@
+.shipment { display:grid; gap:12px; margin-top:18px; padding:18px; background:var(--bg-secondary, #f7f6f4); font-size:13px; line-height:1.55; }
+.heading, .row { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:4px 14px; }
+.heading strong { font-weight:500; }
+.progress { display:flex; gap:4px; }
+.progress i { flex:1; height:3px; background:var(--border-light,#ddd); }
+.progress i[data-filled="true"] { background:currentColor; }
+.shipment time, .shipment p { font-size:12px; color:var(--text-secondary,#666); }
+.row span { user-select:all; overflow-wrap:anywhere; }
+.shipment button, .shipment a { justify-self:start; color:inherit; font:inherit; text-decoration:underline; text-underline-offset:4px; cursor:pointer; }
+@media (max-width:480px) { .heading { display:grid; } .shipment { padding:14px; } }

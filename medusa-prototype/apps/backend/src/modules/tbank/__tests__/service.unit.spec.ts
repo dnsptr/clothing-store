@@ -9,6 +9,7 @@
 import { TBankPaymentProviderService } from "../service";
 import { TBankClient, type TBankInitResult } from "../lib/client";
 import { generateToken } from "../lib/token";
+import { openPaymentReturn } from "../lib/payment-return";
 import { TBANK_NOTIFICATION_MODULE } from "../../tbank-notifications";
 import { MedusaError } from "@medusajs/framework/utils";
 
@@ -17,6 +18,8 @@ const OPTIONS = {
   password: "TinkoffBankTest",
   receiptSnapshotSecret: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
   apiBaseUrl: "https://rest-api-test.tinkoff.ru/v2",
+  successUrl: "https://mariomikke.ru/checkout/success",
+  failUrl: "https://mariomikke.ru/checkout/fail",
   notificationUrl: "https://api.mariomikke.shop/hooks/payment/tbank",
 };
 
@@ -194,10 +197,16 @@ describe("initiatePayment", () => {
       PaymentURL: "https://pay.linksecurepayment.com/control",
     });
 
-    await makeService().initiatePayment(input as never);
+      const { data } = await makeService().initiatePayment(input as never);
 
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(body.RedirectDueDate).toBe("2026-11-18T08:10:00+00:00");
+      expect(body.SuccessURL).toBe(OPTIONS.successUrl + "?mm_return=" + data?.returnToken);
+      expect(body.FailURL).toBe(OPTIONS.failUrl + "?mm_return=" + data?.returnToken);
+      expect(body.NotificationURL).toBe(OPTIONS.notificationUrl);
+      expect(openPaymentReturn(OPTIONS, data?.returnToken)).toEqual({
+        sessionId: input.context.idempotency_key, cartId: authoritativeCart().id,
+      });
   });
 
   it("builds the Init receipt from authoritative cart items and paid shipping", async () => {

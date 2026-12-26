@@ -6,6 +6,7 @@ import {
   validateAndTransformQuery,
 } from "@medusajs/framework/http";
 import { PolicyOperation } from "@medusajs/framework/utils";
+import { z } from "@medusajs/framework/zod";
 import { SiteEditorCommandSchema } from "./admin/content/site/validators";
 
 import {
@@ -29,6 +30,24 @@ import { requireCheckoutAccess, requireInlineCartAddresses } from "./store/check
 import { requireUnchangedPaymentCart } from "./store/payment-cart-guard";
 import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSaleablePayment } from "./store/onec-sale-guard";
 import { accountEmailErrorHandler, rejectNativeCustomerRegistration } from "./store/account-email/http";
+import { actions as returnActions } from "../lib/return-case";
+
+const readRefund = authorize([
+  { resource: "payment", operation: PolicyOperation.read },
+  { resource: "refund", operation: PolicyOperation.read },
+]);
+const authorizeSettlement = async (...args: Parameters<typeof readRefund>) => {
+  const [req, , next] = args;
+  if ((req.validatedBody as { action?: string })?.action === "settle") return readRefund(...args);
+  next();
+};
+
+const requirePaidPickup: typeof requirePaidOrderForFulfillment = async (req, res, next) => {
+  if ((req.validatedBody as { action?: string })?.action === "pickup-ready") {
+    return requirePaidOrderForFulfillment(req, res, next);
+  }
+  next();
+};
 
 /**
  * Штатный роут `/hooks/payment/:provider` объявляет `preserveRawBody`
@@ -146,6 +165,23 @@ export default defineMiddlewares({
       method: "POST",
       middlewares: [authorize([{ resource: "stock_location", operation: PolicyOperation.update }]), validateAndTransformBody(UpdateHandoffRegistrySchema)],
     },
+    { matcher: "/store/customer-returns", middlewares: [authenticate("customer", ["session", "bearer"])] },
+    // The native guest endpoint can complete a return immediately. Physical receipt belongs to staff.
+    { matcher: "/store/returns", method: "POST", middlewares: [(_req, res) => {
+      res.status(403).json({ message: "Оформите заявку в разделе «Мои заказы» или свяжитесь с магазином." });
+    }] },
+    { matcher: "/admin/customer-returns", method: "GET", middlewares: [
+      authenticate("user", ["session", "bearer"]), authorize([{ resource: "order", operation: PolicyOperation.read }]),
+    ] },
+    { matcher: "/admin/customer-returns/:id", method: "POST", middlewares: [
+      authenticate("user", ["session", "bearer"]),
+      authorize([{ resource: "order", operation: PolicyOperation.read }, { resource: "order", operation: PolicyOperation.update }]),
+      validateAndTransformBody(returnActions),
+      authorizeSettlement,
+    ] },
+    { matcher: "/store/order-purchase", method: "POST", middlewares: [requireCheckoutAccess] },
+    { matcher: "/store/order-link", method: "POST", middlewares: [requireCheckoutAccess] },
+    { matcher: "/store/customer-shipments", method: "GET", middlewares: [authenticate("customer", ["session", "bearer"])] },
     { matcher: "/store/carts", method: "POST", middlewares: [requireInlineCartAddresses, requireOnecSaleableAddition] },
     { matcher: "/store/carts/:id", method: "POST", middlewares: [requireInlineCartAddresses] },
     { matcher: "/store/carts/*", middlewares: [requireCheckoutAccess, requireUnchangedPaymentCart] },
@@ -153,6 +189,15 @@ export default defineMiddlewares({
     { matcher: "/store/carts/:id/line-items/:line_id", method: "POST", middlewares: [requireOnecSaleableIncrease] },
     { matcher: "/store/payment-status/*", middlewares: [requireCheckoutAccess] },
     { matcher: "/store/carts/:id/complete", method: "POST", middlewares: [requireCapturedCart] },
+    { matcher: "/admin/orders/:id/dispatch-points", method: "GET", middlewares: [
+      authorize([{ resource: "order", operation: PolicyOperation.read }]),
+    ] },
+    { matcher: "/admin/orders/:id/carrier/:fulfillment_id", method: "POST", middlewares: [
+      authenticate("user", ["session", "bearer"]),
+      authorize([{ resource: "order", operation: PolicyOperation.read }, { resource: "order", operation: PolicyOperation.update }]),
+      validateAndTransformBody(z.object({ action: z.enum(["refresh", "waybill", "pickup-ready"]) }).strict()),
+      requirePaidPickup,
+    ] },
     { matcher: "/admin/orders/:id/fulfillments", method: "POST", middlewares: [requirePaidOrderForFulfillment, withFulfillmentHandoffContext] },
     { matcher: "/store/payment-collections", method: "POST", middlewares: [requireCheckoutAccess] },
     { matcher: "/store/payment-collections/*", middlewares: [requireCheckoutAccess] },

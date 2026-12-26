@@ -6,6 +6,7 @@ const OPEN_STATES: Readonly<Record<string, true>> = { active: true, expired: tru
 function fixture() {
   const rows: CheckoutHoldRow[] = [];
   let quantity = 1;
+  const extraItems: { quantity: number; variant: { manage_inventory: boolean; allow_backorder: boolean; inventory_items: unknown[] } }[] = [];
   const levels = [{
     inventory_item_id: "inventory_1", location_id: "store_1", stocked_quantity: 2, reserved_quantity: 1,
   }];
@@ -18,7 +19,7 @@ function fixture() {
           location_id: level.location_id, stock_locations: [{ sales_channels: [{ id: "sales_1" }] }],
         })) },
       }],
-    } }],
+    } }, ...extraItems],
   }] }) };
   const ledger = {
     findPaymentHold: async (sessionId: string) => rows.find(row => row.payment_session_id === sessionId),
@@ -29,11 +30,28 @@ function fixture() {
   const locking = { execute: async (_keys: string[], work: () => Promise<unknown>) => work() };
   return {
     dependencies: { query, inventory, ledger, locking } as unknown as Parameters<typeof acquireOnlineHold>[0],
-    rows, levels, setQuantity: (value: number) => { quantity = value; },
+    rows, levels, extraItems, setQuantity: (value: number) => { quantity = value; },
   };
 }
 
 describe("online checkout allocation", () => {
+  it.each([
+    { manage_inventory: false, allow_backorder: false },
+    { manage_inventory: true, allow_backorder: true },
+    { manage_inventory: true, allow_backorder: false },
+  ])("blocks a mixed cart when an item cannot be reserved: %j", async flags => {
+    const f = fixture();
+    const inventory_items = flags.manage_inventory && !flags.allow_backorder ? [] : [{
+      inventory_item_id: "inventory_1", required_quantity: 1,
+      inventory: { location_levels: [{ location_id: "store_1", stock_locations: [{ sales_channels: [{ id: "sales_1" }] }] }] },
+    }];
+    f.levels[0].stocked_quantity = 10;
+    f.extraItems.push({ quantity: 1, variant: { ...flags, inventory_items } });
+    await expect(inspectCheckoutStock(f.dependencies, "cart_1")).resolves.toBe("insufficient_stock");
+    await expect(acquireOnlineHold(f.dependencies, "session_1", "cart_1")).rejects.toHaveProperty("type", "not_allowed");
+    expect(f.rows).toEqual([]);
+  });
+
   it("checks a multi-location cart without placing a reservation", async () => {
     const f = fixture();
     f.levels[0] = { ...f.levels[0], stocked_quantity: 4, reserved_quantity: 0 };

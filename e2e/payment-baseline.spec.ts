@@ -71,7 +71,7 @@ async function observations(request: APIRequestContext): Promise<ObservationResp
   return { observations: parsed };
 }
 
-async function openCheckout(page: Page): Promise<void> {
+async function openCheckout(page: Page, initialDelivery = /Самовывоз/): Promise<void> {
   await page.addInitScript((cartItem) => {
     window.localStorage.setItem("clothing-store-cart-medusa", JSON.stringify([cartItem]));
     window.localStorage.setItem("clothing-store-medusa-cart", "cart_baseline");
@@ -79,7 +79,7 @@ async function openCheckout(page: Page): Promise<void> {
   }, CART_ITEM);
   await page.goto(`${APP_URL}/checkout`);
   await expect(page.locator('input[name="firstName"]')).toBeVisible();
-  await expect(page.getByRole("tab", { name: /Самовывоз/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: initialDelivery })).toHaveAttribute("aria-selected", "true");
 }
 
 async function submitCheckout(page: Page): Promise<void> {
@@ -114,7 +114,10 @@ test("real checkout redirects a valid pending provider session without completin
   await openCheckout(page);
 
   // When
-  await submitCheckout(page);
+  await Promise.all([
+    page.waitForURL(BANK_PAYMENT_URL, { waitUntil: "commit", timeout: 15_000 }),
+    submitCheckout(page),
+  ]);
 
   // Then
   await expect(page).toHaveURL(BANK_PAYMENT_URL);
@@ -253,11 +256,55 @@ test("checkout ignores a previous own-courier check when a CDEK city suggestion 
   await expect(ownCourierTab).toHaveCount(0);
 });
 
+test("mobile checkout previews a CDEK map pin without silently accepting the first address", async ({ page, request }) => {
+  await configureScenario(request, "valid");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cors = { "access-control-allow-origin": "*" };
+  await page.route("**/store/shipping-options?**", route => route.fulfill({
+    headers: cors,
+    json: { shipping_options: [
+      { id: "shipping_cdek", name: "СДЭК ПВЗ", type: { code: "cdek-pvz" }, amount: 350 },
+      { id: "shipping_baseline", name: "Самовывоз", type: { code: "pickup-store" }, amount: 0 },
+    ] },
+  }));
+  await page.route("**/store/cdek/pvz?**", route => route.fulfill({
+    headers: cors,
+    json: { pvz: [
+      { code: "MSK1", name: "Первый", type: "PVZ", location: { city_code: 44, city: "Москва", address: "Арбат, 10" }, work_time: "09–18" },
+      { code: "MSK2", name: "Второй", type: "PVZ", location: { city_code: 44, city: "Москва", address: "Тверская, 7", latitude: 55.759, longitude: 37.61 }, work_time: "10–21", nearest_metro_station: "Охотный Ряд" },
+    ] },
+  }));
+  await page.route("https://tile.openstreetmap.org/**", route => route.fulfill({
+    contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>',
+  }));
+  await openCheckout(page, /СДЭК ПВЗ/);
+  const open = page.getByRole("button", { name: "Выбрать пункт выдачи", exact: true });
+  await expect(open).toBeVisible();
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Выберите пункт выдачи" });
+  await dialog.getByRole("button", { name: "На карте" }).click();
+  await dialog.getByTitle("Тверская, 7").click();
+  await expect(dialog.getByText("м. Охотный Ряд · 10–21", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Выбрать этот пункт выдачи" }).click();
+  await expect(page.getByText("Второй", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Изменить" }).click();
+  await dialog.getByRole("searchbox").fill("Арбат");
+  await dialog.getByRole("button", { name: "На карте" }).click();
+  await expect(dialog.getByText(/нет координат/)).toBeVisible();
+  await dialog.getByRole("button", { name: /Списком/ }).click();
+  await dialog.getByText("Арбат, 10").click();
+  await dialog.getByRole("button", { name: "Закрыть" }).click();
+  await expect(page.getByText("Второй", { exact: true })).toBeVisible();
+  await page.locator("summary").filter({ hasText: "СБП" }).click();
+  await expect(page.getByText(/отсканируйте QR-код/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 test("Yandex checkout requires a chosen city and point, ignores a late old-city response, and sends the chosen station", async ({ page, request }) => {
   await configureScenario(request, "valid");
   const points = {
     moscow: [
-      { id: "station_moscow_a", name: "Пункт Тверская", type: "pickup_point", address: { full_address: "Москва, Тверская, 7", city: "Москва" } },
+      { id: "station_moscow_a", name: "Пункт Тверская", type: "pickup_point", address: { full_address: "Москва, Тверская, 7", city: "Москва" }, position: { latitude: 55.759, longitude: 37.61 } },
       { id: "station_moscow_b", name: "Пункт Арбат", type: "terminal", address: { full_address: "Москва, Арбат, 10", city: "Москва" } },
     ],
     kazan: [
@@ -349,6 +396,9 @@ test("Yandex checkout requires a chosen city and point, ignores a late old-city 
   await city.fill("Казань");
   await expect(page.getByText("Казань", { exact: true }).last()).toBeVisible();
   await page.getByText("Казань", { exact: true }).last().click();
+  const picker = page.getByRole("button", { name: "Выбрать пункт выдачи", exact: true });
+  const confirm = page.getByRole("button", { name: "Выбрать этот пункт выдачи" });
+  await picker.click();
   await expect(page.getByText("Казань, Баумана, 1")).toBeVisible();
   const staleMoscowResponse = page.waitForResponse((response) =>
     response.url().includes("/store/yandex/pvz?geo_id=213") && response.status() === 200,
@@ -359,11 +409,14 @@ test("Yandex checkout requires a chosen city and point, ignores a late old-city 
     requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
   ));
   await expect(page.getByText("Москва, Арбат, 10")).toHaveCount(0);
+  await page.getByRole("dialog").getByRole("button", { name: "Закрыть" }).click();
   await page.getByRole("button", { name: "Подтвердить заказ" }).click();
   await expect(page.getByText("Выберите пункт выдачи Яндекс Маркет")).toBeVisible();
   expect(shippingRequests).toHaveLength(0);
 
+  await picker.click();
   await page.getByText("Казань, Баумана, 1").click();
+  await confirm.click();
   await expect(page.getByText("Выбранный пункт Яндекс Маркет:")).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "Не удалось рассчитать доставку Яндекс Маркет" })).toBeVisible();
   await page.getByRole("button", { name: "Подтвердить заказ" }).click();
@@ -373,17 +426,25 @@ test("Yandex checkout requires a chosen city and point, ignores a late old-city 
   expect(shippingRequests).toHaveLength(0);
   await expect(page.getByText("Москва", { exact: true }).last()).toBeVisible();
   await page.getByText("Москва", { exact: true }).last().click();
+  await picker.click();
   await expect(page.getByText("Москва, Арбат, 10")).toBeVisible();
   await page.getByText("Москва, Арбат, 10").click();
+  await confirm.click();
   await expect(page.getByText("Пункт Арбат", { exact: true })).toBeVisible();
   await expect(page.getByText("310,75 ₽")).toHaveCount(2);
   await page.getByRole("button", { name: "Подтвердить заказ" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Стоимость доставки изменилась" })).toBeVisible();
   await expect(page).toHaveURL(`${APP_URL}/checkout`);
   expect((await observations(request)).observations.some(({ path }) => path.endsWith("/payment-sessions"))).toBe(false);
   expect(shippingRequests).toHaveLength(1);
   actualShippingAmount = 310.75;
+  await page.route("https://tile.openstreetmap.org/**", route => route.abort());
   await page.getByRole("button", { name: "Изменить" }).click();
+  await page.getByRole("button", { name: "На карте" }).click();
+  await expect(page.getByText(/Не удалось загрузить карту/)).toBeVisible({ timeout: 20000 });
+  await page.getByRole("button", { name: /Списком/ }).click();
   await page.getByText("Москва, Тверская, 7").click();
+  await confirm.click();
   await expect(page.getByText("310,75 ₽")).toHaveCount(2);
   await page.getByRole("button", { name: "Подтвердить заказ" }).click();
   await expect(page).toHaveURL(`${APP_URL}/checkout`);
@@ -440,7 +501,9 @@ test("Yandex checkout drops a chosen point on reload and distinguishes unavailab
   const city = page.locator('input[name="yandexCity"]');
   await city.fill("Москва");
   await page.getByText("Москва", { exact: true }).last().click();
+  await page.getByRole("button", { name: "Выбрать пункт выдачи", exact: true }).click();
   await page.getByText("Москва, Тверская, 7").click();
+  await page.getByRole("button", { name: "Выбрать этот пункт выдачи" }).click();
   await expect(page.getByText("Выбранный пункт Яндекс Маркет:")).toBeVisible();
   await page.reload();
   await expect(city).toHaveValue("");

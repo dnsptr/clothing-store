@@ -50,7 +50,8 @@ function ReturnActions({ children }: { readonly children: ReactNode }) {
   return <div className={styles.returnActions}>{children}</div>;
 }
 
-function contentFor(state: PaymentReturnState): ReactNode {
+function contentFor(state: PaymentReturnState, recheck: () => void): ReactNode {
+  const checkButton = <button type="button" className={styles.submitBtn} onClick={recheck}>Проверить статус</button>;
   switch (state.kind) {
     case "verifying":
       return (
@@ -81,7 +82,10 @@ function contentFor(state: PaymentReturnState): ReactNode {
             Спасибо за покупку! Мы приступим к сборке заказа.
           </p>
           <ReturnActions>
-            <Link href="/catalog" className={styles.submitBtn}>Продолжить покупки</Link>
+            {state.trackingToken
+              ? <a href={`/order#${state.trackingToken}`} className={styles.submitBtn}>Посмотреть заказ</a>
+              : <Link href="/account#orders" className={styles.submitBtn}>Мои заказы</Link>}
+            <Link href="/catalog">Продолжить покупки</Link>
           </ReturnActions>
         </>
       );
@@ -91,7 +95,7 @@ function contentFor(state: PaymentReturnState): ReactNode {
           <ReturnIcon kind="failed" />
           <h2 className={styles.returnTitle}>Оплата не была завершена или была отменена</h2>
           <p className={styles.returnText}>
-            Средства не были списаны. Все выбранные товары сохранены в вашей корзине, вы можете попробовать снова.
+            Если в банковском приложении видно списание, свяжитесь с магазином перед повторной оплатой.
           </p>
           <ReturnActions>
             <Link href="/checkout" className={styles.submitBtn}>Вернуться к оформлению</Link>
@@ -101,13 +105,13 @@ function contentFor(state: PaymentReturnState): ReactNode {
     case "timeout":
       return (
         <>
-          <ReturnIcon kind="failed" />
-          <h2 className={styles.returnTitle}>Оплата не была завершена или была отменена</h2>
+          <ReturnIcon kind="delayed" />
+          <h2 className={styles.returnTitle}>Ожидаем подтверждения оплаты</h2>
           <p className={styles.returnText}>
-            Время ожидания ответа от платёжной системы истекло. Товары сохранены в вашей корзине.
+            Ответ пока не получен. Не оплачивайте заказ повторно. Проверьте статус через минуту.
           </p>
           <ReturnActions>
-            <Link href="/checkout" className={styles.submitBtn}>Вернуться к оформлению</Link>
+            {checkButton}
           </ReturnActions>
         </>
       );
@@ -117,23 +121,28 @@ function contentFor(state: PaymentReturnState): ReactNode {
           <ReturnIcon kind="delayed" />
           <h2 className={styles.returnTitle}>Оплата принята, заказ формируется</h2>
           <p className={styles.returnText}>
-            Платёж успешно получен банком. Регистрация заказа в системе занимает чуть больше времени, чем обычно. Пожалуйста, не переживайте: средства уже списаны, подтверждение и детали заказа поступят на вашу электронную почту.
+            Мы получили оплату и завершаем оформление заказа. Повторно платить не нужно.
           </p>
           <ReturnActions>
-            <Link href="/catalog" className={styles.submitBtn}>Перейти в каталог</Link>
+            {checkButton}
+            <Link href="/catalog" className={styles.returnButtonSecondary}>Перейти в каталог</Link>
           </ReturnActions>
         </>
       );
+    case "unavailable":
     case "unverified":
       return (
         <>
           <ReturnIcon kind="unverified" />
           <h2 className={styles.returnTitle}>Статус платежа не подтверждён</h2>
           <p className={styles.returnText}>
-            Не удалось проверить статус оплаты. Если средства были списаны, заказ будет обработан автоматически.
+            {state.kind === "unavailable"
+              ? "Проверка временно недоступна или срок ссылки истёк."
+              : "Не удалось определить платёж. Откройте страницу возврата из банка в исходной вкладке."}
+            {" "}Если деньги списаны, не платите повторно и свяжитесь с магазином.
           </p>
           <ReturnActions>
-            <Link href="/checkout" className={styles.submitBtn}>Вернуться к оформлению</Link>
+            {state.kind === "unavailable" && checkButton}
             <Link href="/catalog" className={styles.returnButtonSecondary}>Перейти в каталог</Link>
           </ReturnActions>
         </>
@@ -141,10 +150,10 @@ function contentFor(state: PaymentReturnState): ReactNode {
   }
 }
 
-export function PaymentReturnView({ state }: { readonly state: PaymentReturnState }) {
+export function PaymentReturnView({ state, recheck }: { readonly state: PaymentReturnState; readonly recheck: () => void }) {
   return (
     <div className={styles.returnContainer} role="status" aria-live="polite">
-      {contentFor(state)}
+      {contentFor(state, recheck)}
     </div>
   );
 }

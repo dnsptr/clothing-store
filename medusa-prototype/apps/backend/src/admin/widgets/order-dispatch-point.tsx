@@ -1,14 +1,17 @@
+import type { PackingRow } from "../../lib/carrier-packing";
 import { useEffect, useState } from "react";
 import { defineWidgetConfig } from "@medusajs/admin-sdk";
 import type { AdminOrder, DetailWidgetProps } from "@medusajs/framework/types";
 import { Button, Container, Heading, Label } from "@medusajs/ui";
 import { sdk } from "../lib/sdk";
+import { ShipmentActions, type AdminShipment } from "../components/shipment-actions";
 import type { HandoffCarrier, HandoffOrigin, HandoffPoint } from "../../lib/carrier-handoff";
 
 type DispatchOptions = {
   carrier: HandoffCarrier | null; location_id?: string; location_name?: string;
   shipping_option_id?: string; points: HandoffPoint[]; default_id: string | null; origin: HandoffOrigin | null;
-  shipments: Array<{ id: string; origin: HandoffOrigin | null }>;
+  shipments: AdminShipment[];
+  packing?: PackingRow[] | null;
 };
 const OrderDispatchPoint = ({ data: order }: DetailWidgetProps<AdminOrder>) => {
   const [options, setOptions] = useState<DispatchOptions>();
@@ -33,7 +36,7 @@ const OrderDispatchPoint = ({ data: order }: DetailWidgetProps<AdminOrder>) => {
   const shipments = options?.shipments ?? [];
   const items = order.items ?? [];
   const hasFulfilled = items.some((item) => Number(item.detail?.fulfilled_quantity ?? 0) > 0);
-  const canCreate = Boolean(point && options?.location_id && options.shipping_option_id && items.length && !shipments.length && !hasFulfilled && order.payment_status === "captured" && order.status !== "canceled");
+  const canCreate = Boolean(point && options?.packing?.length && options.location_id && options.shipping_option_id && items.length && !shipments.length && !hasFulfilled && order.payment_status === "captured" && order.status !== "canceled");
   async function create() {
     if (!canCreate || !point || !options) return;
     if (!window.confirm(`Оформить отправление ${options.carrier === "cdek" ? "СДЭК" : "Яндекс"} из пункта «${point.name}», ${point.address}? Будет создана заявка перевозчику; фиксированная плата покупателя не изменится.`)) return;
@@ -48,17 +51,28 @@ const OrderDispatchPoint = ({ data: order }: DetailWidgetProps<AdminOrder>) => {
       window.location.reload();
     } catch (e) { setError(e instanceof Error ? e.message : "Не удалось оформить отправление. Проверьте заказ и кабинет перевозчика перед повтором."); setBusy(false); }
   }
-  if (!loading && !error && !options?.carrier) return null;
+  const pickups = shipments.filter(s => s.reference?.carrier === "pickup");
+  if (!loading && !error && !options?.carrier && !pickups.length) return null;
   return <Container className="space-y-4">
-    <Heading level="h2">Пункт сдачи перевозчику</Heading>
+    <Heading level="h2">{shipments.length ? "Отправления" : "Пункт сдачи перевозчику"}</Heading>
     {loading && <p role="status">Загрузка пунктов сдачи…</p>}
+    {!options?.carrier && pickups.map(shipment => <ShipmentActions key={shipment.id} orderId={order.id} shipment={shipment} />)}
     {options?.carrier && <>
       <p className="text-ui-fg-subtle text-sm">{options.carrier === "cdek" ? "СДЭК" : "Яндекс"} · Склад: {options.location_name}. Выбор относится к месту сдачи сотрудником, а не к адресу получателя или складу остатков.</p>
       {options.origin && <p className="text-sm">При оформлении заказа: {options.origin.name} — {options.origin.address} ({options.origin.id}).</p>}
-      {shipments.map((fulfillment) => {
-        const origin = fulfillment.origin;
-        return origin ? <p key={fulfillment.id} className="text-sm">Отправление {fulfillment.id}: {origin.name} — {origin.address} ({origin.id}). Пункт зафиксирован.</p> : null;
-      })}
+      {options.packing?.length ? <section className="space-y-2 text-sm">
+        <Heading level="h3">Упаковка · мест {options.packing.length}</Heading>
+        {options.packing.map((parcel, index) => <div key={index}>
+          <p>Место {index + 1} · {parcel.length} × {parcel.width} × {parcel.height} см · {parcel.weight} г</p>
+          {Array.from(new Set(parcel.variants)).map(id => {
+            const item = items.find(row => row.variant_id === id);
+            const label = [item?.title, item?.variant_title, item?.variant_sku].filter(Boolean).join(" · ");
+            return <p key={id}>{label || id} × {parcel.variants.filter(variant => variant === id).length}</p>;
+          })}
+        </div>)}
+        {!shipments.length && <p>До отправки сверьте состав, вес и размеры каждого места. При расхождении отложите оформление.</p>}
+      </section> : <p role="alert">Нет проверенных данных об упаковке. Проверьте заказ перед передачей перевозчику.</p>}
+      {shipments.map((shipment) => <ShipmentActions key={shipment.id} orderId={order.id} shipment={shipment} />)}
       {!shipments.length && <>
         <Label htmlFor={`dispatch-${order.id}`}>Куда сотрудник отвезёт посылки</Label>
         <select id={`dispatch-${order.id}`} value={selected} disabled={busy || loading} className="bg-ui-bg-field border-ui-border-base w-full rounded border p-2 text-sm" onChange={(event) => setSelected(event.target.value)}>
@@ -69,7 +83,7 @@ const OrderDispatchPoint = ({ data: order }: DetailWidgetProps<AdminOrder>) => {
         {options.origin && !options.points.some((entry) => entry.id === options.origin?.id) && <p role="alert">Исходный пункт отключён или удалён. Автоматическая замена запрещена — выберите другой разрешённый пункт явно.</p>}
         {order.payment_status !== "captured" && <p className="text-ui-fg-subtle text-sm">Отправление доступно после полной подтверждённой оплаты.</p>}
         {hasFulfilled && <p role="alert">В заказе уже есть выполненные позиции. Повторное или частичное оформление этим действием недоступно.</p>}
-        <p className="text-ui-fg-subtle text-sm">Перед заявкой проверим пункт и заново рассчитаем расход перевозчика. Цена покупателя не меняется. Каждая упакованная единица останется отдельным местом.</p>
+        <p className="text-ui-fg-subtle text-sm">Перед заявкой проверим пункт и заново рассчитаем расход перевозчика. Цена покупателя не меняется.</p>
         <Button disabled={!canCreate || loading} isLoading={busy} onClick={() => void create()}>Оформить отправление из выбранного пункта</Button>
       </>}
     </>}

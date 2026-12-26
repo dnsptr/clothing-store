@@ -1,5 +1,5 @@
 import "server-only";
-import { AccountError, type AccountAddress, type AccountCustomer, type AccountOrder } from "./account";
+import { parseShipment, AccountError, type AccountAddress, type AccountCustomer, type AccountOrder } from "./account";
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue => value !== null && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {};
@@ -84,10 +84,11 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
         },
         ...(clientIp ? { redirect: "error" as const } : {}),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(endpoint.startsWith("/store/customer-shipments?") ? 3000 : 15000),
       });
     } catch { throw new AccountError("Сервис временно недоступен. Попробуйте ещё раз.", 503); }
     if (!response.ok) {
+      if (endpoint.startsWith("/store/customer-returns") && response.status === 409) throw new AccountError("Состав заказа изменился или заявка уже принята. Обновите список возвратов.", 409);
       if (response.status === 401 || response.status === 403) throw new AccountError("Необходимо войти в личный кабинет.", 401);
       if (response.status === 429) throw new AccountError("Слишком много попыток. Попробуйте немного позже.", 429);
       if (response.status >= 500) throw new AccountError("Сервис временно недоступен. Попробуйте ещё раз.", 503);
@@ -170,6 +171,16 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return customerFrom(await request("/store/customers/me", token, accountProfile(input)));
   }
 
+  async function returns(token: string, id: string, input?: RecordValue) {
+    if (!/^order_[\w-]{1,100}$/.test(id)) throw new AccountError("Заказ не найден.", 404);
+    if (!input) return request("/store/customer-returns?order_id=" + encodeURIComponent(id), token);
+    const items = Array.isArray(input.items) ? input.items.map(value => {
+      const { id, quantity, reason } = record(value);
+      return { id, quantity, reason };
+    }) : [];
+    return request("/store/customer-returns", token, { order_id: id, key: input.key, method: input.method, items });
+  }
+
   async function orders(token: string, offset: number) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new AccountError("Некорректная страница заказов.");
     const query = new URLSearchParams({ limit: "20", offset: String(offset), order: "-created_at", fields: "id,display_id,status,created_at,total,currency_code,shipping_total,discount_total,items.id,items.title,items.variant_title,items.quantity,items.unit_price,items.total,shipping_methods.name" });
@@ -184,6 +195,18 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
         items: (Array.isArray(row.items) ? row.items : []).map(value => { const item = record(value); return { id: text(item.id), title: text(item.title), variant_title: text(item.variant_title), quantity: Number(item.quantity), unit_price: Number(item.unit_price), total: amount(item.total) }; }),
       };
     });
+    if (orders.length) {
+      const ids = encodeURIComponent(orders.map(order => order.id).join(","));
+      // Older backends and tracking outages must not prevent access to order history.
+      const result = await request("/store/customer-shipments?ids=" + ids, token).catch(() => null);
+      if (Array.isArray(result?.shipments)) {
+        for (const value of result.shipments) {
+          const order = orders.find(item => item.id === record(value).order_id);
+          const shipment = parseShipment(value);
+          if (order && shipment) (order.shipments ??= []).push(shipment);
+        }
+      }
+    }
     return { orders, count: data.count };
   }
 
@@ -245,5 +268,5 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return result;
   }
 
-  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, profile, orders, addresses, saveAddress, removeAddress, cart };
+  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, profile, orders, returns, addresses, saveAddress, removeAddress, cart };
 }

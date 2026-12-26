@@ -6,7 +6,9 @@ import { accountRequest, AccountError, type AccountCustomer, type AccountOrder }
 import { getStoredCartId, useCart } from "../../context/CartContext";
 import { storefrontDataMode } from "../../lib/medusa";
 import { getCartAccessToken } from "../../lib/cartAccess";
+import ShipmentProgress from "../../components/ShipmentProgress";
 import AddressBook from "./AddressBook";
+import OrderReturns from "./OrderReturns";
 import styles from "./account.module.css";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Не удалось выполнить запрос. Попробуйте ещё раз.";
@@ -232,13 +234,15 @@ function Orders({ onExpired }: { onExpired: () => void }) {
         {order.shipping_total !== null && <li><span>{order.shipping_methods.join(", ") || "Доставка"}</span><span>{money(order.shipping_total, order.currency_code)}</span></li>}
         {order.discount_total !== null && order.discount_total > 0 && <li><span>Скидка в заказе</span><span>{money(order.discount_total, order.currency_code)}</span></li>}
       </ul>
+      {order.shipments?.map((shipment, index) => <ShipmentProgress key={index} shipment={shipment} />)}
+      {order.status !== "canceled" && <OrderReturns order={order} />}
     </details>)}
     {data && data.orders.length < data.count && <button type="button" className={styles.methodButton} disabled={busy} onClick={() => void loadMore()}>{busy ? "Загружаем…" : "Показать ещё"}</button>}
   </section>;
 }
 
 function AccountPanel({ customer, onChange, onLogout }: { customer: AccountCustomer; onChange: (customer: AccountCustomer) => void; onLogout: () => void }) {
-  const [tab, setTab] = useState("profile");
+  const [tab, setTab] = useState(() => typeof window !== "undefined" && window.location.hash === "#orders" ? "orders" : "profile");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");

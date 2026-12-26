@@ -152,6 +152,20 @@ describe("parseTbankEnvironment", () => {
     });
   });
 
+  it("keeps the buyer on the .ru storefront and notifies the .ru API", () => {
+    const result = parseTbankEnvironment({
+      ...VALID_ENABLED_ENVIRONMENT,
+      TBANK_SUCCESS_URL: "https://mariomikke.ru/checkout/success",
+      TBANK_FAIL_URL: "https://mariomikke.ru/checkout/fail",
+      TBANK_NOTIFICATION_URL: "https://api.mariomikke.ru/hooks/payment/tbank",
+    });
+    expect(result).toMatchObject({ enabled: true, options: {
+      successUrl: "https://mariomikke.ru/checkout/success",
+      failUrl: "https://mariomikke.ru/checkout/fail",
+      notificationUrl: "https://api.mariomikke.ru/hooks/payment/tbank",
+    } });
+  });
+
   it("does not include credential values in validation errors", () => {
     const secret = "must-not-appear-in-errors";
     const environment = {

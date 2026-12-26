@@ -3,6 +3,93 @@
 Credentials must stay in `apps/backend/.env.integrations.local`. The file is
 ignored by Git. Never paste credentials into issues, commits, CI logs, or chat.
 
+## Configure shipping without reimporting the catalog
+
+Run from `apps/backend` in the target backend environment, with checkout closed.
+For a compiled backend, use the corresponding `./src/scripts/*.js` paths.
+
+1. Run `npx medusa exec ./src/scripts/backfill-customer-packaging.ts` to preview
+   the variant updates. Add the positional argument `apply` to write missing
+   measurements from the customer workbook. The script preserves complete
+   variant measurements and stops before writing if partial values conflict.
+   It does not update prices, inventory, articles, publication or media.
+   If catalog items also lack a native shipping profile, add its explicit ID
+   after `apply`. Only missing links for workbook products are created.
+2. In Admin → «Пункты сдачи», set the confirmed defaults for enabled carriers
+   on the native inventory location that handles consolidation. Do not assign
+   carrier points as inventory locations or guess the location from its name.
+3. With credentials and fixed fees in the backend runtime profile, run
+   `npx medusa exec ./src/scripts/configure-shipping.ts <stock-location-id> <shipping-profile-id>`.
+   Use the profile linked to the sellable catalog and the location linked to
+   the Russian service zone. This configures only the selected zone/profile,
+   leaves past order links intact and hides the old MVP/Pochta options there.
+   Pass `closed` after the two IDs to prepare methods with
+   `enabled_in_store=false`. Omit `closed` only for an isolated rehearsal
+   or an approved public cutover.
+4. Verify each method on a closed-checkout candidate before public activation.
+   A calculator quote does not create a shipment or verify carrier intake.
+
+On 24 November 2026 the live APIs accepted the currently checked points
+`MSK2545` and Татьянин Парк, 19 к2. For two units of `1351` and one of `2015`
+from Moscow to St Petersburg, read-only quotes were 360 ₽ (CDEK PVZ), 625 ₽
+(CDEK courier), and 413.39 ₽ (Yandex PVZ). These are costs to the shop for
+that example, not buyer fees (350/490/350 ₽). DaData distinguished a verified
+house inside MKAD from a verified house outside MKAD. No offers, shipments or
+payments were created.
+
+### Closed production staging — 26 November 2026
+
+- Production has measured packaging on all 233 current variants and a native
+  shipping profile on all 21 client products. The existing shared stock
+  location retains its name and address; it has defaults `MSK2545` and
+  Яндекс Татьянин Парк, 19 к2. Neither point is a 1C stock warehouse.
+- A separate copy of that database with bank and 1C disabled exercised the
+  native Store API against CDEK, Yandex and DaData: pickup retained the chosen
+  store; own courier was 0 ₽ inside MKAD and absent outside; CDEK PVZ,
+  CDEK courier and Yandex PVZ priced three measured places and charged
+  350/490/350 ₽ once per order. Carrier quote was stored separately.
+- Production image `mm-delivery-staged:20261126-1` adds only the compiled
+  delivery scripts over `mm-site-editor:20261124-1`. Keep
+  `/opt/mario-releases/20261126-delivery/compose.delivery.yml` and its
+  private `carrier.env` in the Compose invocation on subsequent releases.
+  Do not open the checkout: all five methods and the old MVP option
+  are hidden. The running bank remains DEMO.
+- At staging, the 74 inventory-tracked variants had no free stock and another
+  159 did not track inventory. Verify actual online stock and the Mosmart
+  consolidation procedure with the 1C operator before opening sales.
+- For a separately agreed physical test, book one parcel from a paid order,
+  print real carrier documentation, and mark shipped only after carrier
+  acceptance. CDEK UUID is not the waybill; use the actual CDEK waybill from
+  the carrier. For Yandex, use the actual delivery ID and a
+  [label per place](https://yandex.ru/support/delivery-profile/ru/other-day/mark-rules).
+  Record the real tracking details via the native Medusa shipment action.
+  Do not retry an ambiguous booking before checking the carrier cabinet.
+  No shipment, label, tracking result or physical handoff was created by
+  this staging run.
+
+## Shipment operations in Medusa
+
+- In the order widget, refresh the shipment to check the carrier status. For CDEK,
+  compare the assigned waybill number with the carrier cabinet. Download the PDF
+  and check the number and destination before printing. If the PDF is pending,
+  retry the same button to reuse the existing print request.
+- For Yandex, check the request ID and the recipient tracking link when available.
+  The signed-in buyer sees only saved status information, the CDEK number or the
+  Yandex tracking link. The account page does not contact the carriers.
+- The worker runs every five minutes for enabled providers, checks up to 30
+  shipments per pass and skips terminal statuses. A worker must be running.
+  Verify the last check time in the widget. Confirm physical dispatch and
+  delivery separately in Medusa. Polling does not post payments or stock moves.
+- To cancel an unshipped parcel use the native fulfillment cancellation from
+  the order widget. CDEK deletion is limited to CREATED. If confirmation is
+  pending, check the carrier cabinet and refresh before completing cancellation
+  in Medusa. The payment refund is a separate operation.
+- The isolated HTTP test in `integration-tests/http/carrier-handoff.spec.ts`
+  uses PostgreSQL and simulated carrier responses. Before opening sales,
+  check both provider accounts in their test environments, including a pending
+  cancellation, a rejected cancellation and the actual PDF format. Use a
+  separate authorized order for any physical test.
+
 ## CDEK
 
 Use the EDU base URL only with sandbox credentials. Credentials issued for a
