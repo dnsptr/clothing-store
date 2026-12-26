@@ -157,7 +157,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: min(192px, 36vw);
+  width: min(193px, 36vw);
   height: 44px;
   color: inherit;
 }

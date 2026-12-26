@@ -54,6 +54,9 @@ export default function OrderReturns({ order }: { order: AccountOrder }) {
       const encoded = JSON.stringify(body);
       if (last.current?.body !== encoded) last.current = { body: encoded, key: crypto.randomUUID() };
       await accountRequest("returns", { ...body, key: last.current.key });
+      // Reuse a key only until the server confirms the submission. Two identical units
+      // can be returned separately, even without leaving the order details.
+      last.current = null;
       setNotice("Заявка принята. Дождитесь инструкций магазина перед отправкой.");
       setData(undefined);
       await load();
@@ -64,7 +67,7 @@ export default function OrderReturns({ order }: { order: AccountOrder }) {
 
   return <section className={styles.panel}>
     <button className={styles.toggle} type="button" aria-expanded={open} disabled={busy}
-      onClick={() => { setOpen(!open); if (!open) void load(); }}>
+      onClick={() => { setOpen(!open); if (!open) { setNotice(""); void load(); } }}>
       Возвраты по заказу <span aria-hidden>{open ? "−" : "+"}</span>
     </button>
     {open && <div className={styles.stack} aria-busy={busy}>
@@ -110,7 +113,7 @@ export default function OrderReturns({ order }: { order: AccountOrder }) {
         </fieldset>
       </form> : <p>Нет доступных позиций. Здесь появятся полученные вещи, для которых ещё не оформлен возврат.</p>)}
       <div className={styles.links}>
-        <button type="button" disabled={busy} onClick={() => void load()}>Обновить список</button>
+        <button type="button" disabled={busy} onClick={() => { setNotice(""); void load(); }}>Обновить список</button>
         <Link href="/info/contacts">Связаться с магазином</Link>
       </div>
     </div>}

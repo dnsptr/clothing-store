@@ -114,7 +114,10 @@ test("real checkout redirects a valid pending provider session without completin
   await openCheckout(page);
 
   // When
-  await submitCheckout(page);
+  await Promise.all([
+    page.waitForURL(BANK_PAYMENT_URL, { waitUntil: "commit", timeout: 15_000 }),
+    submitCheckout(page),
+  ]);
 
   // Then
   await expect(page).toHaveURL(BANK_PAYMENT_URL);

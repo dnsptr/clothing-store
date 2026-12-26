@@ -35,6 +35,21 @@ function fixture(pickup = false) {
   return { scope, shipment, createNotifications, getOrder };
 }
 
+it("shows staff-confirmed delivery even when the last poll was in transit, without hiding exceptions", () => {
+  const { shipment } = fixture();
+  const delivered = { ...shipment, delivered_at: new Date() };
+  expect(needsRefresh(delivered)).toBe(false);
+  expect(customerShipments([delivered])[0]).toMatchObject({ stage: "delivered", status: "Вручено" });
+  const tracking = { status: "IN_TRANSIT", checked_at: new Date().toISOString(), number: "1234" };
+  delivered.data.carrier_tracking = tracking;
+  expect(customerShipments([delivered])[0]).toMatchObject({ stage: "delivered", number: "1234" });
+  expect(customerShipments([delivered])[0].checked_at).toBeUndefined();
+  for (const [status, stage] of [["RETURN_RETURNED", "returned"], ["REMOVED", "cancelled"], ["PARTICULARLY_DELIVERED", "attention"]]) {
+    delivered.data.carrier_tracking = { ...tracking, status };
+    expect(customerShipments([delivered])[0].stage).toBe(stage);
+  }
+});
+
 it("limits guest access to one order, expires it and rejects tampering or weak configuration", () => {
   const now = Date.now();
   jest.spyOn(Date, "now").mockReturnValue(now);

@@ -16,9 +16,19 @@ export default function OrderStatus() {
   const [round, setRound] = useState(0);
   const token = useRef("");
   useEffect(() => {
+    function onLinkChange() {
+      setOrder(undefined);
+      setError("");
+      setLoading(true);
+      setRound(r => r + 1);
+    }
+    window.addEventListener("hashchange", onLinkChange);
+    return () => window.removeEventListener("hashchange", onLinkChange);
+  }, []);
+  useEffect(() => {
     const controller = new AbortController();
     const raw = location.hash ? location.hash.slice(1) : history.state?.trackingToken;
-    if (typeof raw === "string" && /^[\w-]{64,256}$/.test(raw)) token.current = raw;
+    token.current = typeof raw === "string" && /^[\w-]{64,256}$/.test(raw) ? raw : "";
     if (location.hash) history.replaceState({ ...history.state, trackingToken: token.current }, "", location.pathname);
     async function read() {
       try {
@@ -33,7 +43,10 @@ export default function OrderStatus() {
           shipments: result.shipments.map(parseShipment).filter((entry): entry is Shipment => !!entry),
         });
       } catch {
-        if (!controller.signal.aborted) setError("Не удалось открыть заказ. Проверьте соединение или откройте ссылку из последнего письма. Ссылка действует 30 дней.");
+        if (!controller.signal.aborted) {
+          setOrder(undefined);
+          setError("Не удалось открыть заказ. Проверьте соединение или откройте ссылку из последнего письма. Ссылка действует 30 дней.");
+        }
       } finally { if (!controller.signal.aborted) setLoading(false); }
     }
     void read();

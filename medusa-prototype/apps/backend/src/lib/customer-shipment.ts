@@ -15,12 +15,19 @@ export function customerShipments(shipments: (Shipment | null)[] | null | undefi
       return [{ carrier: ref.carrier, stage: ready ? "ready" : "preparing", status: ready ? "Готов к самовывозу" : "Готовим заказ",
         store: [ref.store.name, ref.store.address, ref.store.workHours].join(" · ") }];
     }
-    if (!tracking) return [{ carrier: ref.carrier, stage: "preparing", status: "Готовим отправление" }];
-    const stage = deliveryStage(tracking.status);
+    // Polling stops at native delivery. Do not leave a confirmed handover stuck in transit.
+    if (!tracking) {
+      return shipment.delivered_at
+        ? [{ carrier: ref.carrier, stage: "delivered", status: "Вручено" }]
+        : [{ carrier: ref.carrier, stage: "preparing", status: "Готовим отправление" }];
+    }
+    const savedStage = deliveryStage(tracking.status);
+    const handedOver = shipment.delivered_at && (!savedStage || ["preparing", "transit", "ready"].includes(savedStage));
+    const stage = handedOver ? "delivered" : savedStage;
     const active = stage !== "cancelled" && stage !== "returned" && stage !== "returning";
     return [{
-      carrier: ref.carrier, stage, status: statuses[tracking.status] ?? "Статус уточняется",
-      checked_at: tracking.checked_at,
+      carrier: ref.carrier, stage, status: handedOver ? "Вручено" : statuses[tracking.status] ?? "Статус уточняется",
+      checked_at: handedOver ? undefined : tracking.checked_at,
       ...(active && ref.carrier === "cdek" && tracking.number && /^\d{1,30}$/.test(tracking.number) ? { number: tracking.number } : {}),
       ...(active && ref.carrier === "yandex" && tracking.url ? { url: tracking.url } : {}),
     }];
