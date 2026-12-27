@@ -247,14 +247,22 @@ describeTbank("T-Bank native refunds with PostgreSQL and an isolated bank", () =
       expect(refunded.data.refund.operation.state).toBe("succeeded");
       expect(f.state.status).toBe("REFUNDED");
       expect(f.state.balance).toBe(0);
-      await f.fiscal("IncomeReturn", f.total);
-      await f.fiscal("Income", f.total);
+      const returned = await f.fiscal("IncomeReturn", f.total);
+      const paid = await f.fiscal("Income", f.total);
+      const denied = await api.post("/hooks/payment/tbank", { ...paid, Token: "invalid" }, { validateStatus: () => true });
+      expect(denied.status).toBe(401);
+      for (const payload of [paid, returned]) {
+        const replay = await api.post("/hooks/payment/tbank", { ...payload, Token: generateToken(payload, "TinkoffBankTest") });
+        expect(replay.status).toBe(200);
+        expect(replay.data).toBe("OK");
+      }
       await recoverTbankFiscalOperations(getContainer());
       await recoverTbankFiscalOperations(getContainer());
       const done = await f.waitForPreview((value) => value.operations[0]?.fiscal_state === "succeeded");
       expect(done.operations[0].native_refund_id).toBeTruthy();
       const receipts = await getContainer().resolve<TbankFiscalReceiptStore>(TBANK_NOTIFICATION_MODULE)
         .listTbankFiscalReceipts({ payment_id: f.state.id });
+      expect(receipts).toHaveLength(2);
       expect(receipts.find((receipt) => receipt.receipt_type === "Income")?.correlation_kind).toBe("prepayment");
       expect(receipts.find((receipt) => receipt.receipt_type === "IncomeReturn")?.correlation_kind).toBe("refund");
       expect(calls.filter((call) => call.method === "Cancel")).toHaveLength(1);

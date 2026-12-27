@@ -210,6 +210,30 @@ function routes(overrides={},environment={}) {
 const ctx=action=>({params:Promise.resolve({action})});
 function post(action,options={}) {return new NextRequest(options.url ?? `https://shop.test/api/account/${action}`,{method:'POST',headers:{host:'shop.test',origin:'https://shop.test','content-type':'application/json',...options.headers},body:JSON.stringify(options.body??{})});}
 
+test('favorites use only the authenticated session and forward bounded changes', async () => {
+  const saved = {owner:'cus_a',products:['1351','1856-1']};
+  const {api,calls}=service([{body:{...saved,metadata:{private:true}}},{body:saved}]);
+  const handler=routes({favorites:api.favorites});
+  const headers={cookie:'mm_customer_session=customer-token'};
+  const read=async headers=>handler.GET(new NextRequest('https://shop.test/api/account/favorites',{headers}),ctx('favorites'));
+  const guest=await read({});
+  assert.deepEqual(await guest.json(),{owner:null,products:[]});
+  assert.equal((await handler.POST(post('favorites'),ctx('favorites'))).status,401);
+  const response=await read(headers);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(await response.json(),saved);
+  const body={owner:'cus_a',add:['1856-1'],remove:[]};
+  const update=await handler.POST(post('favorites',{headers,body:{...body,customer_id:'other'}}),ctx('favorites'));
+  assert.deepEqual(await update.json(),saved);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].options.headers.Authorization,'Bearer customer-token');
+  assert.deepEqual(JSON.parse(calls[1].options.body),body);
+  assert.equal((await handler.POST(post('favorites',{headers:{...headers,origin:'https://other.test'},body}),ctx('favorites'))).status,403);
+  await assert.rejects(api.favorites('token',{...body,add:Array(31).fill('1351')}),e=>e.status===400);
+  await assert.rejects(api.favorites('token',{...body,remove:['../unsafe']}),e=>e.status===400);
+  assert.equal(calls.length,2);
+});
+
 test('address list, edits and deletion use the authenticated customer resource and strip internal fields', async () => {
   const { api, calls } = service([
     { body: { count: 1, addresses: [{ id: 'cuaddr_1', city: 'Москва', customer_id: 'cus_1', metadata: { private: true } }] } },

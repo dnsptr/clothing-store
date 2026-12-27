@@ -166,6 +166,7 @@ export default defineMiddlewares({
       middlewares: [authorize([{ resource: "stock_location", operation: PolicyOperation.update }]), validateAndTransformBody(UpdateHandoffRegistrySchema)],
     },
     { matcher: "/store/customer-returns", middlewares: [authenticate("customer", ["session", "bearer"])] },
+    { matcher: "/store/customer-favorites", middlewares: [authenticate("customer", ["bearer"])] },
     // The native guest endpoint can complete a return immediately. Physical receipt belongs to staff.
     { matcher: "/store/returns", method: "POST", middlewares: [(_req, res) => {
       res.status(403).json({ message: "Оформите заявку в разделе «Мои заказы» или свяжитесь с магазином." });

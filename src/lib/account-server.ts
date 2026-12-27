@@ -181,9 +181,24 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return request("/store/customer-returns", token, { order_id: id, key: input.key, method: input.method, items });
   }
 
+  async function favorites(token: string, input?: RecordValue) {
+    const valid = (value: unknown, limit: number): value is string[] => Array.isArray(value) &&
+      value.length <= limit && value.every(id => typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id));
+    if (input && (!text(input.owner) || !valid(input.add, 30) || !valid(input.remove, 30))) {
+      throw new AccountError("Проверьте список избранного.");
+    }
+    const result = await request("/store/customer-favorites", token, input && {
+      owner: input.owner, add: input.add, remove: input.remove,
+    });
+    if (!text(result.owner) || !valid(result.products, 200) || (input && result.owner !== input.owner)) {
+      throw new AccountError("Не удалось обновить избранное.", 502);
+    }
+    return { owner: text(result.owner), products: result.products };
+  }
+
   async function orders(token: string, offset: number) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new AccountError("Некорректная страница заказов.");
-    const query = new URLSearchParams({ limit: "20", offset: String(offset), order: "-created_at", fields: "id,display_id,status,created_at,total,currency_code,shipping_total,discount_total,items.id,items.title,items.variant_title,items.quantity,items.unit_price,items.total,shipping_methods.name" });
+    const query = new URLSearchParams({ limit: "20", offset: String(offset), order: "-created_at", fields: "id,display_id,status,created_at,total,currency_code,shipping_total,discount_total,items.id,items.product_id,items.title,items.variant_title,items.quantity,items.unit_price,items.total,shipping_methods.name" });
     const data = await request(`/store/orders?${query}`, token);
     if (!Array.isArray(data.orders) || typeof data.count !== "number" || !Number.isSafeInteger(data.count) || data.count < 0) throw new AccountError("Не удалось загрузить заказы.", 502);
     const orders: AccountOrder[] = data.orders.map(value => {
@@ -192,7 +207,7 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
       return { id: text(row.id), display_id: Number(row.display_id), created_at: text(row.created_at), status: text(row.status), total: Number(row.total), currency_code: text(row.currency_code),
         shipping_total: amount(row.shipping_total), discount_total: amount(row.discount_total),
         shipping_methods: (Array.isArray(row.shipping_methods) ? row.shipping_methods : []).map(value => text(record(value).name)).filter(Boolean),
-        items: (Array.isArray(row.items) ? row.items : []).map(value => { const item = record(value); return { id: text(item.id), title: text(item.title), variant_title: text(item.variant_title), quantity: Number(item.quantity), unit_price: Number(item.unit_price), total: amount(item.total) }; }),
+        items: (Array.isArray(row.items) ? row.items : []).map(value => { const item = record(value); return { id: text(item.id), ...(text(item.product_id) ? { product_id: text(item.product_id) } : {}), title: text(item.title), variant_title: text(item.variant_title), quantity: Number(item.quantity), unit_price: Number(item.unit_price), total: amount(item.total) }; }),
       };
     });
     if (orders.length) {
@@ -268,5 +283,5 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return result;
   }
 
-  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, profile, orders, returns, addresses, saveAddress, removeAddress, cart };
+  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, profile, orders, favorites, returns, addresses, saveAddress, removeAddress, cart };
 }

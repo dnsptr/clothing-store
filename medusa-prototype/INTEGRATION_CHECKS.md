@@ -3,6 +3,20 @@
 Credentials must stay in `apps/backend/.env.integrations.local`. The file is
 ignored by Git. Never paste credentials into issues, commits, CI logs, or chat.
 
+## T-Bank payment and fiscal notifications
+
+Run the following read-only check on each authorized store and control database separately. It prints aggregate counts, processing states and the most recent timestamps. Use an existing read-only connection and keep connection strings out of logs.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f scripts/inspect-tbank-notifications.sql
+```
+
+Check the last 30 days of payment events, receipt events and receipt conflicts. The final query flags successful confirmations and full refunds older than 24 hours with no linked successful prepayment or refund receipt. It matches the same terminal, bank payment and payment session. Review partial refunds and closing receipts separately. Counts describe the application's inbox only. The cash register may already have issued the document.
+
+Check the terminal's fiscal notification setting and callback URL against the configured payment endpoint. Confirm that the reverse proxy routes the original order to the right environment. Compare timestamps and HTTP responses in redacted ingress logs to the application inbox. If no receipt reached the proxy, ask the bank for its delivery record and re-delivery of the original notification. For conflicts or pending events, reconcile the original against the cash register first. Do not repeat the payment, refund or receipt issuance to test delivery.
+
+The offline suite simulates signed bank events, out-of-order receipts, rejected signatures and duplicate delivery. A passing run cannot confirm live terminal settings or delivery from the bank.
+
 ## Configure shipping without reimporting the catalog
 
 Run from `apps/backend` in the target backend environment, with checkout closed.

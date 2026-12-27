@@ -92,6 +92,7 @@ test("password is the default sign-in method and remains available from registra
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (path === "/api/account/session") return route.fulfill({ json: { customer: null, emailCodeEnabled: true } });
+    if (path === "/api/account/favorites") return route.fulfill({ json: { owner: null, products: [] } });
     writes.push({ path, body: request.postDataJSON() });
     if (path === "/api/account/login") return route.fulfill({ json: { customer } });
     if (path === "/api/account/request-code") return route.fulfill({ json: { ok: true } });

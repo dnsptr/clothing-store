@@ -67,10 +67,12 @@ async function accountBody(request: NextRequest): Promise<string> {
 
 export async function GET(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["session", "orders", "addresses", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  if (!["session", "orders", "addresses", "favorites", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
   const token = request.cookies.get(COOKIE)?.value;
+  if (action === "favorites" && !token) return reply({ owner: null, products: [] });
   if (!token) return action === "session" ? sessionReply({ customer: null }) : reply({ message: "Необходимо войти в личный кабинет." }, 401);
   try {
+    if (action === "favorites") return reply(await service.favorites(token));
     if (action === "session") return sessionReply({ customer: await service.customer(token) });
     if (action === "returns") return reply(await service.returns(token, request.nextUrl.searchParams.get("order_id") || ""));
     const offset = Number(request.nextUrl.searchParams.get("offset") || 0);
@@ -83,7 +85,7 @@ export async function GET(request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["login", "register", "request-code", "logout", "profile", "cart", "save-address", "remove-address", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  if (!["login", "register", "request-code", "logout", "profile", "cart", "save-address", "remove-address", "favorites", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
   const verifiedRegistration = action === "register" && service.emailCodeEnabled;
   if (!isSameOrigin(request)) return reply({ message: "Недопустимый источник запроса." }, 403);
   if (action === "request-code" && !service.emailCodeEnabled) return reply({ message: "Страница не найдена." }, 404);
@@ -106,6 +108,7 @@ export async function POST(request: NextRequest, context: Context) {
       return reply(await service.cart(token, body));
     }
     if (!token) return reply({ message: "Необходимо войти в личный кабинет." }, 401);
+    if (action === "favorites") return reply(await service.favorites(token, body));
     if (action === "returns") return reply(await service.returns(token, typeof body.order_id === "string" ? body.order_id : "", body));
     if (action === "save-address") return reply(await service.saveAddress(token, body));
     if (action === "remove-address") return reply(await service.removeAddress(token, body));

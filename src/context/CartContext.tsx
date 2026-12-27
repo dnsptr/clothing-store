@@ -2,6 +2,8 @@
 
 import React, { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Product } from "../data/mockData";
+import { useFavorites } from "./useFavorites";
+export { FAVORITES_STORAGE_KEY } from "./useFavorites";
 import { useCatalog } from "./CatalogContext";
 import {
   addMedusaCartLineItem,
@@ -113,6 +115,8 @@ interface CartContextType {
   dismissCartAddition: () => void;
   favoriteProductIds: string[];
   favoriteCount: number;
+  favoritesLoading: boolean;
+  favoritesNotice: string;
   toggleFavorite: (productId: string) => void;
   removeFavorite: (productId: string) => void;
   isFavorite: (productId: string) => boolean;
@@ -126,7 +130,7 @@ interface CartContextType {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 export const CART_STORAGE_KEY = `clothing-store-cart-${storefrontDataMode}`;
 export const MEDUSA_CART_STORAGE_KEY = "clothing-store-medusa-cart";
-export const FAVORITES_STORAGE_KEY = "clothing-store-favorites";
+
 
 export function getStoredCartId(): string | null {
   if (typeof window === "undefined") return null;
@@ -158,8 +162,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCartHydrated, setIsCartHydrated] = useState(false);
-  const [favoriteProductIds, setFavoriteProductIds] = useState<string[]>([]);
-  const [isFavoritesHydrated, setIsFavoritesHydrated] = useState(false);
+  const { favoriteProductIds, favoritesLoading, favoritesNotice, toggleFavorite, removeFavorite } =
+    useFavorites(storefrontDataMode === "medusa");
   const [serverCartTotal, setServerCartTotal] = useState<number | null>(null);
   const [serverCartTotals, setServerCartTotals] = useState({ subtotal: 0, shipping: 0, tax: 0, discount: 0 });
   const [mutationCount, setMutationCount] = useState(0);
@@ -340,39 +344,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   }, [cartItems, isCartHydrated]);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    try {
-      const savedFavorites = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
-      const parsedFavorites: unknown = savedFavorites ? JSON.parse(savedFavorites) : [];
-      const nextFavorites = Array.isArray(parsedFavorites)
-        ? parsedFavorites.filter((id): id is string => typeof id === "string")
-        : [];
-
-      window.setTimeout(() => {
-        if (!isMounted) return;
-        setFavoriteProductIds([...new Set(nextFavorites)]);
-        setIsFavoritesHydrated(true);
-      }, 0);
-    } catch {
-      window.localStorage.removeItem(FAVORITES_STORAGE_KEY);
-      window.setTimeout(() => {
-        if (!isMounted) return;
-        setIsFavoritesHydrated(true);
-      }, 0);
-    }
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isFavoritesHydrated) return;
-
-    window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favoriteProductIds));
-  }, [favoriteProductIds, isFavoritesHydrated]);
 
   const getMedusaCartId = async () => {
     const existingCartId = window.localStorage.getItem(MEDUSA_CART_STORAGE_KEY);
@@ -764,18 +735,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setServerCartTotals({ subtotal: 0, shipping: 0, tax: 0, discount: 0 });
   };
 
-  const toggleFavorite = (productId: string) => {
-    setFavoriteProductIds((previous) =>
-      previous.includes(productId)
-        ? previous.filter((id) => id !== productId)
-        : [...previous, productId]
-    );
-  };
-
-  const removeFavorite = (productId: string) => {
-    setFavoriteProductIds((previous) => previous.filter((id) => id !== productId));
-  };
-
   const isFavorite = (productId: string) => favoriteProductIds.includes(productId);
 
   const toggleCart = () => {
@@ -817,6 +776,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         dismissCartAddition,
         favoriteProductIds,
         favoriteCount,
+        favoritesLoading,
+        favoritesNotice,
         toggleFavorite,
         removeFavorite,
         isFavorite,

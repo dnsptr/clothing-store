@@ -6,6 +6,9 @@ import { accountRequest, AccountError, type AccountCustomer, type AccountOrder }
 import { getStoredCartId, useCart } from "../../context/CartContext";
 import { storefrontDataMode } from "../../lib/medusa";
 import { getCartAccessToken } from "../../lib/cartAccess";
+import { useCatalog } from "../../context/CatalogContext";
+import { notifyAccountChange } from "../../context/useFavorites";
+import ProductPhoto from "../../components/ProductPhoto";
 import ShipmentProgress from "../../components/ShipmentProgress";
 import AddressBook from "./AddressBook";
 import OrderReturns from "./OrderReturns";
@@ -103,7 +106,7 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
         ...(registering ? { first_name: data.get("first_name"), last_name: data.get("last_name"), password_confirmation: data.get("password_confirmation"), consent: data.get("consent") === "on" } : {}),
         ...(enterCode ? { code } : {}),
       }, signal);
-      if (!signal.aborted) onSignedIn(customer);
+      if (!signal.aborted) { notifyAccountChange(); onSignedIn(customer); }
     });
   }
 
@@ -178,6 +181,7 @@ function Profile({ customer, onChange, onExpired }: { customer: AccountCustomer;
   }
   return <section aria-labelledby="profile-title" className={styles.profile}>
     <h2 id="profile-title">Личные данные</h2>
+    <p className={styles.intro}>Используем эти данные для оформления и доставки заказов.</p>
     <form className={styles.form} onSubmit={submit} onChange={() => setSaved(false)}>
       <fieldset className={styles.fields} disabled={busy}>
         <label className={styles.field}>Имя<input className={styles.input} name="first_name" autoComplete="given-name" defaultValue={customer.first_name} maxLength={80} required /></label>
@@ -196,6 +200,7 @@ const statuses: Record<string, string> = { pending: "В обработке", com
 const money = (value: number, currency: string) => new Intl.NumberFormat("ru-RU", { style: "currency", currency: /^[a-z]{3}$/i.test(currency) ? currency.toUpperCase() : "RUB", maximumFractionDigits: 2 }).format(value);
 
 function Orders({ onExpired }: { onExpired: () => void }) {
+  const { products } = useCatalog();
   const [data, setData] = useState<{ orders: AccountOrder[]; count: number } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -222,15 +227,28 @@ function Orders({ onExpired }: { onExpired: () => void }) {
   }
   return <section className={styles.orders} aria-labelledby="orders-title">
     <h2 id="orders-title">Мои заказы</h2>
+    {!!data?.orders.length && <p className={styles.intro}>Откройте заказ, чтобы проверить доставку или оформить возврат.</p>}
     {error && <div role="alert"><p className={styles.error}>{error}</p><button className={styles.methodButton} type="button" onClick={() => { setError(""); setRetry(value => value + 1); }}>Повторить</button></div>}
     {!data && !error && <p className={styles.helperText} role="status">Загружаем заказы…</p>}
     {data?.orders.length === 0 && <div className={styles.empty}><p>Пока нет заказов</p><Link href="/catalog" className={styles.catalogLink}>Перейти в каталог</Link></div>}
     {data?.orders.map(order => <details className={styles.order} key={order.id}>
-      <summary><span>Заказ № {order.display_id}<small>{new Date(order.created_at).toLocaleDateString("ru-RU")}</small></span><span>{statuses[order.status] || "В обработке"}</span><span>{money(order.total, order.currency_code)}</span></summary>
-      <ul>{order.items.map(item => <li key={item.id}>
-        <span>{item.title} × {item.quantity}{item.variant_title && <small>{item.variant_title}</small>}</span>
-        <span>{money(item.total ?? item.unit_price * item.quantity, order.currency_code)}</span>
-      </li>)}
+      <summary>
+        <span>Заказ № {order.display_id}<small>{new Date(order.created_at).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" })}</small></span>
+        <span className={styles.orderStatus}>{order.status === "canceled" ? statuses.canceled : order.shipments?.[0]?.status || statuses[order.status] || "В обработке"}</span>
+        <span>{money(order.total, order.currency_code)}</span>
+        <span className={styles.disclosure} aria-hidden="true" />
+      </summary>
+      <ul>{order.items.map(item => {
+        const product = item.product_id ? products.find(p => p.productId === item.product_id) : undefined;
+        const description = <span>{item.title} × {item.quantity}{item.variant_title && <small>{item.variant_title}</small>}</span>;
+        return <li key={item.id}>
+          {product ? <Link className={styles.orderProduct} href={`/product/${product.id}`}>
+            {product.images[0] && <ProductPhoto src={product.images[0]} alt="" width={60} height={80} />}
+            {description}
+          </Link> : description}
+          <span>{money(item.total ?? item.unit_price * item.quantity, order.currency_code)}</span>
+        </li>;
+      })}
         {order.shipping_total !== null && <li><span>{order.shipping_methods.join(", ") || "Доставка"}</span><span>{money(order.shipping_total, order.currency_code)}</span></li>}
         {order.discount_total !== null && order.discount_total > 0 && <li><span>Скидка в заказе</span><span>{money(order.discount_total, order.currency_code)}</span></li>}
       </ul>
@@ -242,11 +260,23 @@ function Orders({ onExpired }: { onExpired: () => void }) {
 }
 
 function AccountPanel({ customer, onChange, onLogout }: { customer: AccountCustomer; onChange: (customer: AccountCustomer) => void; onLogout: () => void }) {
-  const [tab, setTab] = useState(() => typeof window !== "undefined" && window.location.hash === "#orders" ? "orders" : "profile");
+  const readTab = () => ["#addresses", "#orders"].includes(window.location.hash) ? window.location.hash.slice(1) : "profile";
+  const [tab, setTab] = useState(readTab);
+  useEffect(() => {
+    const changed = () => setTab(readTab());
+    window.addEventListener("hashchange", changed);
+    window.addEventListener("popstate", changed);
+    return () => { window.removeEventListener("hashchange", changed); window.removeEventListener("popstate", changed); };
+  }, []);
+  const selectTab = (next: string) => {
+    if (tab === next) return;
+    window.history.pushState(null, "", "#" + next);
+    setTab(next);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const { clearCart } = useCart();
+  const { clearCart, favoriteCount } = useCart();
   const expired = useCallback(() => { clearCart(); onLogout(); }, [clearCart, onLogout]);
   useEffect(() => {
     const cartId = getStoredCartId();
@@ -264,15 +294,15 @@ function AccountPanel({ customer, onChange, onLogout }: { customer: AccountCusto
     finally { setBusy(false); }
   }
   return <div className={styles.accountShell}>
-    <header className={styles.accountHeading}><div><h1>Личный кабинет</h1><p>{customer.first_name || customer.email}</p></div><button type="button" className={styles.logoutButton} onClick={() => void logout()} disabled={busy}>{busy ? "Выходим…" : "Выйти"}</button></header>
+    <header className={styles.accountHeading}><div><h1>Личный кабинет</h1><p>{[customer.first_name, customer.last_name].filter(Boolean).join(" ") || customer.email}</p></div><button type="button" className={styles.logoutButton} onClick={() => void logout()} disabled={busy}>{busy ? "Выходим…" : "Выйти"}</button></header>
     {error && <p className={styles.error} role="alert">{error}</p>}
     {notice && <p className={styles.helperText} role="status">{notice}</p>}
     <div className={styles.accountBody}>
       <nav className={styles.navigation} aria-label="Разделы личного кабинета">
-        <button type="button" aria-current={tab === "profile" ? "page" : undefined} onClick={() => setTab("profile")}>Личные данные</button>
-        <button type="button" aria-current={tab === "addresses" ? "page" : undefined} onClick={() => setTab("addresses")}>Адреса</button>
-        <button type="button" aria-current={tab === "orders" ? "page" : undefined} onClick={() => setTab("orders")}>Мои заказы</button>
-        <Link href="/favorites">Избранное</Link>
+        <button type="button" aria-current={tab === "profile" ? "page" : undefined} onClick={() => selectTab("profile")}>Личные данные</button>
+        <button type="button" aria-current={tab === "addresses" ? "page" : undefined} onClick={() => selectTab("addresses")}>Адреса</button>
+        <button type="button" aria-current={tab === "orders" ? "page" : undefined} onClick={() => selectTab("orders")}>Мои заказы</button>
+        <Link href="/favorites">Избранное{favoriteCount > 0 && <span className={styles.favCount}> {favoriteCount}</span>}</Link>
       </nav>
       {tab === "profile" ? <Profile customer={customer} onChange={onChange} onExpired={expired} /> : tab === "addresses" ? <AddressBook onExpired={expired} /> : <Orders onExpired={expired} />}
     </div>
@@ -298,7 +328,7 @@ export default function AccountClient() {
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [retry]);
-  const signedOut = useCallback(() => setCustomer(null), []);
+  const signedOut = useCallback(() => { notifyAccountChange(); setCustomer(null); }, []);
   if (storefrontDataMode !== "medusa") return <main className={styles.page}><section className={styles.loginZone}><div className={styles.authPanel}><h1>Личный кабинет</h1><p className={styles.helperText}>Регистрация и вход доступны на основном сайте.</p><a href="https://www.mariomikke.shop/account" className={styles.catalogLink}>Открыть личный кабинет</a></div></section></main>;
   return <main className={styles.page}>
     {loading ? <div className={styles.loginZone}><p role="status">Загружаем личный кабинет…</p></div> : error ? <section className={styles.loginZone}><div className={styles.authPanel}><h1>Личный кабинет</h1><p className={styles.error} role="alert">{error}</p><button type="button" className={styles.methodButton} onClick={() => { setLoading(true); setError(""); setRetry(value => value + 1); }}>Повторить</button></div></section> : customer ? <AccountPanel key={customer.id} customer={customer} onChange={setCustomer} onLogout={signedOut} /> : <AuthForm emailCodeEnabled={emailCodeEnabled} onSignedIn={setCustomer} />}

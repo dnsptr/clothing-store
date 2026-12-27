@@ -51,6 +51,31 @@ describe("Verified registration with the native Medusa customer and auth modules
       key = publishable.token;
     });
 
+    it("isolates favorite lists, merges simultaneous device updates and rejects stale owners", async () => {
+      const path = "/store/customer-favorites";
+      const signup = async (email: string) => {
+        await request(email);
+        const result = await verify(email, codeSentTo(email));
+        const token = result.data.token;
+        const owner = (await get("/store/customers/me", token)).data.customer.id;
+        return { owner, token };
+      };
+      const first = await signup("first@example.test");
+      const second = await signup("second@example.test");
+      const update = (add: string[], remove: string[] = [], token = first.token) =>
+        post(path, { owner: first.owner, add, remove }, "Bearer " + token);
+      expect((await get(path, "invalid")).status).toBe(401);
+      expect((await update(["bad/id"])).status).toBe(400);
+      const otherDevice = (await login("first@example.test")).data.token;
+      const writes = await Promise.all([update(["1453-1"]), update(["1351"], [], otherDevice)]);
+      expect(writes.map(r => r.status)).toEqual([200, 200]);
+      expect((await get(path, first.token)).data.products.sort()).toEqual(["1351", "1453-1"]);
+      expect((await update(["1351"], ["1453-1"])).data.products).toEqual(["1351"]);
+      expect((await update(["1351"], [], second.token)).status).toBe(409);
+      expect((await get(path, second.token)).data.products).toEqual([]);
+      expect((await get(path, otherDevice)).data.products).toEqual(["1351"]);
+    });
+
     it("rejects an existing registered address with a valid code without touching credentials or native sessions", async () => {
       const container = getContainer();
       const email = "existing@example.test";

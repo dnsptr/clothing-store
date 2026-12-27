@@ -15,6 +15,8 @@ export default function FavoritesClient() {
     addToCart,
     isCartMutating,
     favoriteProductIds,
+    favoritesLoading,
+    favoritesNotice,
     removeFavorite,
   } = useCart();
   const [selectedSizes, setSelectedSizes] = useState<Record<string, string>>({});
@@ -23,11 +25,16 @@ export default function FavoritesClient() {
     favoriteProductIds.includes(product.id)
   );
 
+  if (favoritesLoading && !favoriteProducts.length) {
+    return <main className={styles.page}><div className={styles.emptyState} role="status">Загружаем избранное…</div></main>;
+  }
+
   if (favoriteProducts.length === 0) {
     return (
       <main className={styles.page}>
         <section className={styles.emptyState}>
-          <h1>Избранное пусто</h1>
+          <h1>{favoritesNotice ? "Избранное" : "Избранное пусто"}</h1>
+          {favoritesNotice && <p role="status">{favoritesNotice}</p>}
           <p>Сохраняйте понравившиеся изделия, чтобы вернуться к ним позже.</p>
           <Link href="/catalog" className={styles.catalogLink}>
             Перейти в каталог
@@ -46,6 +53,7 @@ export default function FavoritesClient() {
           <span>Избранное</span>
         </nav>
 
+        {favoritesNotice && <p role="status">{favoritesNotice}</p>}
         <section className={styles.titleBlock}>
           <h1 className={styles.title}>Избранное</h1>
           <span className={styles.count}>{favoriteProducts.length}</span>
