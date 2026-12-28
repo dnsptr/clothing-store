@@ -20,24 +20,27 @@ function ConsentField() {
   return <label className={styles.consent}><input name="consent" type="checkbox" required /><span>Даю <Link href="/info/consent" target="_blank" rel="noopener noreferrer">согласие на обработку персональных данных</Link> и принимаю <Link href="/info/privacy" target="_blank" rel="noopener noreferrer">политику обработки персональных данных</Link>.</span></label>;
 }
 
-function PasswordField({ registering }: { registering: boolean }) {
+function PasswordField({ newPassword, resetting }: { newPassword: boolean; resetting: boolean }) {
   const [visible, setVisible] = useState(false);
   return <div className={styles.field}>
-    <label htmlFor="account-password">Пароль</label>
+    <label htmlFor="account-password">{resetting ? "Новый пароль" : "Пароль"}</label>
     <div className={styles.passwordField}>
-      <input id="account-password" className={styles.input} name="password" type={visible ? "text" : "password"} autoComplete={registering ? "new-password" : "current-password"} minLength={registering ? 8 : undefined} maxLength={128} required />
+      <input id="account-password" className={styles.input} name="password" type={visible ? "text" : "password"} autoComplete={newPassword ? "new-password" : "current-password"} minLength={newPassword ? 8 : undefined} maxLength={128} required />
       <button type="button" className={styles.passwordToggle} aria-controls="account-password" aria-label={visible ? "Скрыть пароль" : "Показать пароль"} onClick={() => setVisible(!visible)}>{visible ? "Скрыть" : "Показать"}</button>
     </div>
   </div>;
 }
 
 function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean; onSignedIn: (customer: AccountCustomer) => void }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "reset">("login");
+  const [changed, setChanged] = useState(false);
   const [email, setEmail] = useState("");
   const [enterCode, setEnterCode] = useState(false);
   const [code, setCode] = useState("");
   const registering = mode === "register";
-  const requestStep = registering && emailCodeEnabled && !enterCode;
+  const resetting = mode === "reset";
+  const newPassword = registering || resetting;
+  const requestStep = newPassword && emailCodeEnabled && !enterCode;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [resendAt, setResendAt] = useState(0);
@@ -80,7 +83,16 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
 
   function requestCode(address: string) {
     return run(async signal => {
-      await accountRequest<{ ok: true }>("request-code", { email: address }, signal);
+      try {
+        await accountRequest<{ ok: true }>(resetting ? "request-reset" : "request-code", { email: address }, signal);
+      } catch (error) {
+        // A refresh during the cooldown must still allow entry of the first code.
+        if (!signal.aborted && error instanceof AccountError && error.status === 429) {
+          if (!enterCode) showCode(address);
+          setResendAt(Date.now() + 60_000);
+        }
+        throw error;
+      }
       if (signal.aborted) return;
       showCode(address);
       setResendAt(Date.now() + 60_000);
@@ -101,6 +113,17 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
       return;
     }
     void run(async signal => {
+      if (resetting) {
+        await accountRequest<{ ok: true }>("reset", {
+          email, code, password: data.get("password"), password_confirmation: data.get("password_confirmation"),
+        }, signal);
+        if (!signal.aborted) {
+          selectMode("login");
+          setChanged(true);
+          notifyAccountChange();
+        }
+        return;
+      }
       const { customer } = await accountRequest<{ customer: AccountCustomer }>(mode, {
         email: enterCode ? email : data.get("email"), password: data.get("password"),
         ...(registering ? { first_name: data.get("first_name"), last_name: data.get("last_name"), password_confirmation: data.get("password_confirmation"), consent: data.get("consent") === "on" } : {}),
@@ -120,6 +143,8 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
   function selectMode(nextMode: typeof mode) {
     focusAfterStep.current = true;
     setMode(nextMode);
+    setChanged(false);
+    setResendAt(0);
     setEnterCode(false);
     setCode("");
     setError("");
@@ -127,14 +152,15 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
 
   return <section className={styles.loginZone} aria-labelledby="account-auth-title">
     <div className={styles.authPanel}>
-      {registering && <button type="button" className={styles.backButton} disabled={busy} onClick={() => enterCode ? changeEmail() : selectMode("login")}><span aria-hidden="true">←</span> Назад</button>}
-      <h1 id="account-auth-title">{enterCode ? "Подтвердите почту" : registering ? "Регистрация" : "Вход в личный кабинет"}</h1>
+      {newPassword && <button type="button" className={styles.backButton} disabled={busy} onClick={() => enterCode ? changeEmail() : selectMode("login")}><span aria-hidden="true">←</span> Назад</button>}
+      <h1 id="account-auth-title">{resetting ? enterCode ? "Смена пароля" : "Восстановление пароля" : enterCode ? "Подтвердите почту" : registering ? "Регистрация" : "Вход в личный кабинет"}</h1>
       <form className={styles.form} onSubmit={submit} key={enterCode ? "verify" : mode}>
         <fieldset className={styles.fields} disabled={busy}>
-          {requestStep && <p className={styles.authHint}>Отправим на почту код подтверждения. Он нужен только при регистрации.</p>}
-          {!enterCode && <label className={styles.field}>Email<input ref={focusField} className={styles.input} name="email" type="email" autoComplete={registering ? "email" : "username"} defaultValue={registering ? email : undefined} maxLength={254} required /></label>}
+          {changed && <p role="status" className={styles.authHint}>Пароль изменён. Войдите с новым паролем.</p>}
+          {requestStep && <p className={styles.authHint}>{resetting ? "Укажите почту, с которой вы зарегистрировались." : "Отправим на почту код подтверждения. Он нужен только при регистрации."}</p>}
+          {!enterCode && <label className={styles.field}>Email<input ref={focusField} className={styles.input} name="email" type="email" autoComplete={registering ? "email" : "username"} defaultValue={email} maxLength={254} required /></label>}
           {enterCode && <>
-            <p id="email-code-help" className={styles.authHint}>Отправили код на <strong>{email}</strong>. Он действует 10 минут. Если письма нет, проверьте папку «Спам».</p>
+            <p id="email-code-help" className={styles.authHint}>{resetting ? <>Если для <strong>{email}</strong> есть аккаунт, на эту почту придёт код.</> : <>Отправили код на <strong>{email}</strong>.</>} Код действует 10 минут. Если письма нет, проверьте папку «Спам».</p>
             <label className={styles.field}>Код из письма<input ref={focusField} className={styles.input} name="code" type="text" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} aria-describedby="email-code-help" value={code} onChange={event => setCode(event.currentTarget.value.replace(/\D/g, "").slice(0, 6))} required /></label>
           </>}
           {!requestStep && <>
@@ -142,22 +168,26 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
               <label className={styles.field}>Имя<input className={styles.input} name="first_name" autoComplete="given-name" maxLength={80} required /></label>
               <label className={styles.field}>Фамилия<input className={styles.input} name="last_name" autoComplete="family-name" maxLength={80} /></label>
             </>}
-            <PasswordField registering={registering} />
-            {registering && <>
+            <PasswordField newPassword={newPassword} resetting={resetting} />
+            {mode === "login" && emailCodeEnabled && <button type="button" className={styles.methodButton} onClick={event => {
+              setEmail(String(new FormData(event.currentTarget.form!).get("email")).trim());
+              selectMode("reset");
+            }}>Забыли пароль?</button>}
+            {newPassword && <>
               <p className={styles.helperText}>Не менее 8 символов</p>
               <label className={styles.field}>Повторите пароль<input className={styles.input} name="password_confirmation" type="password" autoComplete="new-password" minLength={8} maxLength={128} required /></label>
-              <ConsentField />
+              {registering && <ConsentField />}
             </>}
           </>}
           {error && <p className={styles.error} role="alert">{error}</p>}
-          <button className={styles.primaryButton} type="submit" disabled={busy || (enterCode && code.length !== 6)}>{busy ? "Подождите…" : requestStep ? "Получить код" : registering ? "Создать аккаунт" : "Войти"}</button>
+          <button className={styles.primaryButton} type="submit" disabled={busy || (enterCode && code.length !== 6)}>{busy ? "Подождите…" : requestStep ? "Получить код" : resetting ? "Сохранить пароль" : registering ? "Создать аккаунт" : "Войти"}</button>
           {enterCode && <div className={styles.codeActions}>
             <button type="button" className={styles.methodButton} onClick={() => void requestCode(email)} disabled={Boolean(resendAt)}>{resendAt ? "Отправить код повторно можно через минуту" : "Отправить код повторно"}</button>
             <button type="button" className={styles.methodButton} onClick={changeEmail}>Изменить email</button>
           </div>}
         </fieldset>
       </form>
-      {!registering && <button type="button" className={styles.signupButton} disabled={busy} onClick={() => selectMode("register")}>Зарегистрироваться</button>}
+      {mode === "login" && <button type="button" className={styles.signupButton} disabled={busy} onClick={() => selectMode("register")}>Зарегистрироваться</button>}
     </div>
   </section>;
 }

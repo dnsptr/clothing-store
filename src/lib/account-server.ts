@@ -33,13 +33,18 @@ function accountEmail(value: unknown) {
   return email;
 }
 
-export function accountCredentials(input: RecordValue, registration = false) {
+function credentials(input: RecordValue, newPassword: boolean) {
   const email = accountEmail(input.email);
   const password = text(input.password);
-  if (!password || password.length > 128 || (registration && password.length < 8)) throw new AccountError(registration ? "Пароль должен содержать от 8 до 128 символов." : "Укажите пароль.");
-  if (registration && password !== input.password_confirmation) throw new AccountError("Пароли не совпадают.");
-  if (registration && input.consent !== true) throw new AccountError("Для регистрации необходимо согласие на обработку персональных данных.");
+  if (!password || password.length > 128 || (newPassword && password.length < 8)) throw new AccountError(newPassword ? "Пароль должен содержать от 8 до 128 символов." : "Укажите пароль.");
+  if (newPassword && password !== input.password_confirmation) throw new AccountError("Пароли не совпадают.");
   return { email, password };
+}
+
+export function accountCredentials(input: RecordValue, registration = false) {
+  const validated = credentials(input, registration);
+  if (registration && input.consent !== true) throw new AccountError("Для регистрации необходимо согласие на обработку персональных данных.");
+  return validated;
 }
 
 export function accountProfile(input: RecordValue) {
@@ -99,7 +104,7 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
 
   const customer = async (token: string) => customerFrom(await request("/store/customers/me", token));
 
-  async function emailCodeRequest(action: "request" | "verify", body: RecordValue, clientIp: string) {
+  async function emailCodeRequest(action: "request" | "verify" | "reset", body: RecordValue, clientIp: string) {
     const emailSecret = env.ACCOUNT_EMAIL_CODE_SECRET;
     if (!emailSecret) throw new AccountError("Страница не найдена.", 404);
     if (emailSecret.length < 32) throw new AccountError("Личный кабинет временно недоступен. Попробуйте позже.", 503);
@@ -110,6 +115,9 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
         if (error.status === 401) {
           throw new AccountError(action === "verify" ? "Неверный или просроченный код." : "Не удалось запросить код. Попробуйте позже.", 401);
         }
+        if (action === "reset" && body.code && error.status === 400) {
+          throw new AccountError("Неверный или просроченный код.", 400);
+        }
         if (action === "verify" && error.status === 409) {
           throw new AccountError("Этот email уже зарегистрирован. Войдите с паролем.", 409);
         }
@@ -118,8 +126,17 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     }
   }
 
-  async function requestCode(input: RecordValue, clientIp: string) {
-    const result = await emailCodeRequest("request", { email: accountEmail(input.email) }, clientIp);
+  async function resetPassword(input: RecordValue, clientIp: string) {
+    const validated = credentials(input, true);
+    const code = text(input.code);
+    if (!/^\d{6}$/.test(code) || code.length !== 6) throw new AccountError("Введите шестизначный код.");
+    const result = await emailCodeRequest("reset", { ...validated, code }, clientIp);
+    if (result.ok !== true) throw new AccountError("Не удалось изменить пароль. Попробуйте позже.", 503);
+    return { ok: true };
+  }
+
+  async function requestCode(input: RecordValue, clientIp: string, reset = false) {
+    const result = await emailCodeRequest(reset ? "reset" : "request", { email: accountEmail(input.email) }, clientIp);
     if (result.ok !== true) throw new AccountError("Не удалось запросить код. Попробуйте позже.", 503);
     return { ok: true };
   }
@@ -283,5 +300,5 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return result;
   }
 
-  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, profile, orders, favorites, returns, addresses, saveAddress, removeAddress, cart };
+  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, resetPassword, profile, orders, favorites, returns, addresses, saveAddress, removeAddress, cart };
 }

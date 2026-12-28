@@ -1,14 +1,16 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import { ContainerRegistrationKeys, generateJwtToken, Modules } from "@medusajs/framework/utils";
-import { sendAccountEmailCode } from "../../src/modules/customer-email-code/mailer";
+import { sendAccountEmailCode, sendPasswordChanged, sendResetCode } from "../../src/modules/customer-email-code/mailer";
 
-jest.mock("../../src/modules/customer-email-code/mailer", () => ({ sendAccountEmailCode: jest.fn() }));
-jest.setTimeout(60_000);
+jest.mock("../../src/modules/customer-email-code/mailer", () => ({ sendAccountEmailCode: jest.fn(), sendResetCode: jest.fn(), sendPasswordChanged: jest.fn() }));
+jest.setTimeout(180_000);
 
 const secret = "isolated-test-bridge-secret-not-for-deployment";
 const password = "isolated-password-fixture";
 const codeSender = jest.mocked(sendAccountEmailCode);
 const verifyPath = "/store/account-email/verify";
+const resetPath = "/store/account-email/reset";
+const resetSender = jest.mocked(sendResetCode);
 const requestPath = "/store/account-email/request";
 const profile = { first_name: "  Ирина  ", last_name: "" };
 const claims = (token: string) => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
@@ -44,11 +46,48 @@ describe("Verified registration with the native Medusa customer and auth modules
     });
 
     beforeEach(async () => {
+      resetSender.mockReset().mockResolvedValue(true);
+      jest.mocked(sendPasswordChanged).mockReset().mockResolvedValue(true);
       codeSender.mockReset().mockResolvedValue(true);
       const publishable = await getContainer().resolve(Modules.API_KEY).createApiKeys({
         title: "OTP test", type: "publishable", created_by: "otp-test",
       });
       key = publishable.token;
+    });
+
+    it("changes only a linked customer's password once without issuing a login token", async () => {
+      const email = "reset@example.test";
+      const next = "new-password-test-fixture";
+      await request(email);
+      const registered = await verify(email, codeSentTo(email));
+      const reset = (code: string) => post(resetPath, { email, code, password: next });
+      expect((await post(resetPath, { email }, "Bearer wrong")).status).toBe(401);
+      expect((await reset(codeSentTo(email))).status).toBe(400);
+      expect((await post(resetPath, { email: email.toUpperCase() })).data).toEqual({ ok: true });
+      expect((await post(resetPath, { email })).status).toBe(429);
+      expect(resetSender).toHaveBeenCalledWith(email, expect.stringMatching(/^\d{6}$/));
+      const code = resetSender.mock.calls[0][1];
+      expect((await post(resetPath, { email, code, password: "short" })).status).toBe(400);
+      expect((await verify(email, code)).status).toBe(401);
+      const results = await Promise.all([reset(code), reset(code)]);
+      expect(results.map(r => r.status).sort()).toEqual([200, 400]);
+      expect(results.find(r => r.status === 200)?.data).toEqual({ ok: true });
+      expect((await login(email)).status).toBe(401);
+      const logged = await login(email, next);
+      expect(logged.status).toBe(200);
+      expect(claims(logged.data.token).actor_id).toBe(claims(registered.data.token).actor_id);
+      expect(sendPasswordChanged).toHaveBeenCalledTimes(1);
+      expect(sendPasswordChanged).toHaveBeenCalledWith(email);
+    });
+
+    it("uses the same response and cooldown for unknown addresses and guests", async () => {
+      await getContainer().resolve(Modules.CUSTOMER).createCustomers({ email: "guest-reset@example.test", has_account: false });
+      for (const email of ["guest-reset@example.test", "absent@example.test"]) {
+        expect((await post(resetPath, { email })).data).toEqual({ ok: true });
+        expect((await post(resetPath, { email })).status).toBe(429);
+        expect((await post(resetPath, { email, code: "111111", password })).status).toBe(400);
+      }
+      expect(resetSender).not.toHaveBeenCalled();
     });
 
     it("isolates favorite lists, merges simultaneous device updates and rejects stale owners", async () => {
@@ -151,6 +190,8 @@ describe("Verified registration with the native Medusa customer and auth modules
       await container.resolve(Modules.AUTH).updateAuthIdentities({
         id: claims(registered.data.token).auth_identity_id, app_metadata: { user_id: staff.id },
       });
+      expect((await post(resetPath, { email })).data).toEqual({ ok: true });
+      expect(resetSender).not.toHaveBeenCalled();
       const signedIn = await post("/auth/user/emailpass", { email, password });
       expect(signedIn.status).toBe(200);
       expect(claims(signedIn.data.token)).toMatchObject({ actor_type: "user", actor_id: staff.id });

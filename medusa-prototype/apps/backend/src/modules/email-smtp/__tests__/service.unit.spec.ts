@@ -59,7 +59,7 @@ const NOTIFICATION = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockSendMail.mockResolvedValue({ messageId: "<msg-42@example.ru>" });
+  mockSendMail.mockResolvedValue({ accepted: ["buyer@example.com"], rejected: [], messageId: "<msg-42@example.ru>" });
 });
 
 describe("validateOptions", () => {
@@ -182,14 +182,19 @@ describe("send", () => {
     expect(mockSendMail).not.toHaveBeenCalled();
   });
 
-  it("сообщает причину отказа SMTP", async () => {
-    mockSendMail.mockRejectedValue(new Error("535 Authentication failed"));
+  it("оставляет в ошибке только код ответа SMTP", async () => {
+    mockSendMail.mockRejectedValue(Object.assign(new Error("535 buyer@example.com private"), { responseCode: 535 }));
+    await expect(makeService().send(NOTIFICATION as never)).rejects.toThrow(/^email-smtp: письмо не отправлено \(SMTP 535\)$/);
+  });
 
-    // Причина отказа видна только в тексте ошибки — она и должна доехать до
-    // журнала уведомлений.
-    await expect(makeService().send(NOTIFICATION as never)).rejects.toThrow(
-      /535 Authentication failed/,
-    );
+  it("отклоняет список адресов до передачи письма SMTP", async () => {
+    await expect(makeService().send({ ...NOTIFICATION, to: "one@example.com,two@example.com" } as never)).rejects.toThrow();
+    expect(mockSendMail).not.toHaveBeenCalled();
+  });
+
+  it("не отмечает письмо отправленным без подтверждения получателя", async () => {
+    mockSendMail.mockResolvedValue({ messageId: "id", accepted: [], rejected: ["buyer@example.com"] });
+    await expect(makeService().send(NOTIFICATION as never)).rejects.toThrow(/письмо не отправлено/);
   });
 
   it("подставляет тему, если её не собрали", async () => {

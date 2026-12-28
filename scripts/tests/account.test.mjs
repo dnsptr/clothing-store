@@ -571,3 +571,35 @@ test('creation rejects absent or malformed upstream capabilities instead of retu
     await assert.rejects(api.cart(undefined, {}), error => error.status === 502);
   }
 });
+
+test('password reset is same-origin, opt-in and clears the local cookie only on success', async()=>{
+  const {api,calls}=service([{body:{ok:true}},{status:400,body:{message:'private'}},{body:{ok:true,token:'private'}}],otpEnv);
+  const handler=routes(api);
+  const send=(action,body,headers={})=>handler.POST(post(action,{body,headers}),ctx(action));
+  for (const action of ['request-reset','reset']) {
+    assert.equal((await routes().POST(post(action),ctx(action))).status,404);
+    assert.equal((await send(action,otpInput,{origin:'https://other.test'})).status,403);
+  }
+  for (const invalid of [{code:''},{code:'12345'},{password_confirmation:'mismatch'},{password:'tiny',password_confirmation:'tiny'}]) {
+    assert.equal((await send('reset',{...otpInput,...invalid})).status,400);
+  }
+  assert.equal(calls.length,0);
+  const email=otpInput.email.trim().toLowerCase();
+  const requested=await send('request-reset',otpInput);
+  assert.deepEqual(await requested.json(),{ok:true});
+  assert.equal(requested.headers.get('set-cookie'),null);
+  const input={email,code:otpInput.code,password:otpInput.password};
+  const failed=await send('reset',{...input,password_confirmation:input.password});
+  assert.equal(failed.status,400);
+  assert.equal((await failed.json()).message,'Неверный или просроченный код.');
+  assert.equal(failed.headers.get('set-cookie'),null);
+  const done=await send('reset',{...otpInput,customer_id:'injected'});
+  assert.deepEqual(await done.json(),{ok:true});
+  assert.match(done.headers.get('set-cookie'),/Max-Age=0/);
+  assert.deepEqual(calls.map(c=>JSON.parse(c.options.body)),[{email},input,input]);
+  for(const {url,options} of calls) {
+    assert.ok(url.endsWith('/store/account-email/reset'));
+    assert.equal(options.headers.Authorization,'Bearer '+otpEnv.ACCOUNT_EMAIL_CODE_SECRET);
+    assert.equal(options.redirect,'error');
+  }
+});

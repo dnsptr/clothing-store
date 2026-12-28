@@ -85,10 +85,11 @@ export async function GET(request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["login", "register", "request-code", "logout", "profile", "cart", "save-address", "remove-address", "favorites", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  if (!["login", "register", "request-code", "request-reset", "reset", "logout", "profile", "cart", "save-address", "remove-address", "favorites", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  const codeAction = ["request-code", "request-reset", "reset"].includes(action);
   const verifiedRegistration = action === "register" && service.emailCodeEnabled;
   if (!isSameOrigin(request)) return reply({ message: "Недопустимый источник запроса." }, 403);
-  if (action === "request-code" && !service.emailCodeEnabled) return reply({ message: "Страница не найдена." }, 404);
+  if (codeAction && !service.emailCodeEnabled) return reply({ message: "Страница не найдена." }, 404);
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return reply({ message: "Ожидается JSON." }, 415);
   try {
     const raw = await accountBody(request);
@@ -96,7 +97,8 @@ export async function POST(request: NextRequest, context: Context) {
     try { body = JSON.parse(raw); } catch { return reply({ message: "Некорректный запрос." }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return reply({ message: "Некорректный запрос." }, 400);
     if (action === "logout") return clearCookie(reply({ success: true }));
-    if (action === "request-code") return reply(await service.requestCode(body, accountClientIp(request)));
+    if (action === "request-code" || action === "request-reset") return reply(await service.requestCode(body, accountClientIp(request), action === "request-reset"));
+    if (action === "reset") return clearCookie(reply(await service.resetPassword(body, accountClientIp(request))));
     if (action === "login" || action === "register") {
       const { token, customer } = action === "login" ? await service.login(body) : await service.register(body, accountClientIp(request));
       const response = reply({ customer });
@@ -114,6 +116,6 @@ export async function POST(request: NextRequest, context: Context) {
     if (action === "remove-address") return reply(await service.removeAddress(token, body));
     return reply({ customer: await service.profile(token, body) });
   } catch (error) {
-    return action !== "request-code" && !verifiedRegistration && error instanceof AccountError && error.status === 401 ? clearCookie(failure(error)) : failure(error);
+    return !codeAction && !verifiedRegistration && error instanceof AccountError && error.status === 401 ? clearCookie(failure(error)) : failure(error);
   }
 }

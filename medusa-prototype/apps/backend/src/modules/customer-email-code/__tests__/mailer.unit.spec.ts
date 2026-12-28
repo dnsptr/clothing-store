@@ -55,3 +55,17 @@ it("does not propagate an SMTP recipient refusal or raw provider error", async (
   await expect(sendAccountEmailCode("one@example.test", "012345")).resolves.toBe(false);
   await expect(sendAccountEmailCode("one@example.test", "012345")).resolves.toBe(false);
 });
+
+it("sends a reset code and a separate change notice without the code", async () => {
+  const email = "reset@example.test";
+  mockSendMail.mockResolvedValue({ accepted: [email], rejected: [] });
+  const { sendResetCode, sendPasswordChanged } = require("../mailer") as typeof Mailer;
+  await expect(sendResetCode(email, "001234")).resolves.toBe(true);
+  await expect(sendPasswordChanged(email)).resolves.toBe(true);
+  const [reset, changed] = mockSendMail.mock.calls.map(([mail]) => mail);
+  expect(reset).toMatchObject({ to: email, subject: "Восстановление пароля Mario Mikke" });
+  expect(reset.text).toContain("001234");
+  expect(reset.text).toContain("10 минут");
+  expect(changed).toMatchObject({ to: email, subject: "Пароль Mario Mikke изменён" });
+  expect(JSON.stringify(changed)).not.toContain("001234");
+});
