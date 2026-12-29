@@ -13,7 +13,7 @@
     "medusa"
   ],
   "scripts": {
-    "build": "medusa build",
+    "build": "medusa build && node -e \"const dir='src/modules/customer-email-code/assets'; require('node:fs').cpSync(dir,'.medusa/server/'+dir,{recursive:true})\"",
     "start": "medusa start",
     "dev": "medusa develop",
     "catalog:import": "medusa exec ./src/scripts/import-mario-mikke.ts",
