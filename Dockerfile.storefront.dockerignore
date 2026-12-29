@@ -4,6 +4,7 @@
 !next.config.ts
 !tsconfig.json
 !src/**
+!scripts/prepare-timeweb.mjs
 !public/**
 !medusa-prototype/vendor/picomatch/**
 **/.env*

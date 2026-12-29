@@ -64,6 +64,19 @@ export type ShopContacts = {
 
 const DEFAULT_SHOP_NAME = "Mario Mikke";
 
+// Historic uploads retain their .shop URLs. This exception is only for
+// catalog images, never for a link containing an order access token.
+function orderThumbnail(path: string, storefront: string) {
+  const local = storefrontLink(path, storefront);
+  if (local) return local;
+  try {
+    const url = new URL(path);
+    if (url.username || url.password || url.search || url.hash) return;
+    if (url.origin !== "https://api.mariomikke.ru" && url.origin !== "https://api.mariomikke.shop") return;
+    if (/^\/static\/.+\.(?:webp|jpe?g|png|avif)$/i.test(url.pathname)) return url.href;
+  } catch { /* Missing or malformed media must not prevent order confirmation. */ }
+}
+
 const WHAT_NEXT =
   "Мы соберём заказ. Менеджер свяжется с вами по телефону, " +
   "чтобы сообщить о готовности самовывоза или согласовать доставку.";
@@ -213,7 +226,7 @@ export function buildOrderEmailHtml(order: OrderForEmail, shop: ShopContacts = {
       : items
           .map((item) => {
             const quantity = item.quantity ?? 0;
-            const photo = item.thumbnail && shop.url ? storefrontLink(item.thumbnail, shop.url) : undefined;
+            const photo = item.thumbnail && shop.url ? orderThumbnail(item.thumbnail, shop.url) : undefined;
             const total = item.total == null ? "" : formatAmount(item.total, currency);
             const thumb = photo ? `<td width="48" ${CELL}><img width="44" src="${esc(photo)}" alt="" style="width:44px;height:auto;display:block;"></td>` : "";
             return `<tr>${thumb}<td ${photo ? "" : 'colspan="2"'} ${CELL}>${esc(itemName(item))}<br>

@@ -35,7 +35,10 @@ jobs:
             package-lock.json
             medusa-prototype/package-lock.json
       - name: Validate Compose templates without starting services
-        run: npm run check:release
+        run: |
+          bash -n deploy/timeweb/receive.sh
+          bash -n medusa-prototype/scripts/deploy.sh
+          npm run check:release
       - name: Install storefront and offline fixture dependencies
         run: |
           npm ci --ignore-scripts --no-audit --no-fund

@@ -21,11 +21,13 @@ jobs:
         env:
           NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY }}
           NEXT_PUBLIC_MEDUSA_REGION_ID: ${{ vars.NEXT_PUBLIC_MEDUSA_REGION_ID }}
+          NEXT_PUBLIC_MEDUSA_PAYMENT_PROVIDER_ID: ${{ vars.NEXT_PUBLIC_MEDUSA_PAYMENT_PROVIDER_ID }}
           NEXT_PUBLIC_YANDEX_METRIKA_ID: ${{ vars.NEXT_PUBLIC_YANDEX_METRIKA_ID }}
         run: |
           docker build -f Dockerfile.storefront -t storefront:release \
             --build-arg NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY \
             --build-arg NEXT_PUBLIC_MEDUSA_REGION_ID \
+            --build-arg NEXT_PUBLIC_MEDUSA_PAYMENT_PROVIDER_ID \
             --build-arg NEXT_PUBLIC_YANDEX_METRIKA_ID .
           docker create --name bundle storefront:release
           docker export bundle | gzip -1 > "$RUNNER_TEMP/storefront.gz"

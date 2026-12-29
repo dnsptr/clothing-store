@@ -143,6 +143,16 @@ Consequences worth knowing before you re-import:
 
 This is a release plan, not authorization to deploy or charge a card.
 
+For Timeweb, follow the [storefront release checklist](../deploy/timeweb/README.md).
+On hosts using the separate delivery configuration, set `DELIVERY_CONFIG_DIR`
+to the absolute directory containing both `compose.delivery.yml` and the private
+`carrier.env` before running `scripts/deploy.sh`. Review the override against
+the current build first. Remove any obsolete pinned image and verify the
+resolved paths relative to the primary Compose file. Only carrier settings
+belong in the second env file, which takes precedence over the production file.
+The deployment stops if the November staging directory is present without
+an explicit selection. Do not copy the credentials into the source tree.
+
 1. Keep checkout closed and retain prelaunch/legal notices. Confirm the real
    catalog, inventory, package measurements and multi-item packing; do not run
    the catalog importer just to change delivery fees.

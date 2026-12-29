@@ -57,6 +57,19 @@ describe("Verified registration with the native Medusa customer and auth modules
       key = publishable.token;
     });
 
+    it("verifies the deployment bridge without generating a code", async () => {
+      const probe = (token: string) => api.get(requestPath, {
+        headers: { "x-publishable-api-key": key, authorization: `Bearer ${token}`, "x-account-client-ip": "127.0.0.1" },
+        validateStatus: () => true,
+      });
+      expect((await probe("wrong")).status).toBe(401);
+      const result = await probe(secret);
+      expect(result.status).toBe(200);
+      expect(result.data).toEqual({ emailCodeEnabled: true });
+      expect(result.headers["cache-control"]).toContain("no-store");
+      expect(codeSender).not.toHaveBeenCalled();
+    });
+
     it("changes only a linked customer's password once without issuing a login token", async () => {
       const email = "reset@example.test";
       const next = "new-password-test-fixture";

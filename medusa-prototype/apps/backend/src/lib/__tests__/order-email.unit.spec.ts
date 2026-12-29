@@ -235,7 +235,7 @@ describe("buildOrderEmail", () => {
   });
 });
 
-it("includes only product thumbnails served from the configured HTTPS storefront", () => {
+it("includes local thumbnails and rejects untrusted hosts", () => {
   const html = buildOrderEmailHtml({ ...ORDER, items: [
     { ...ORDER.items![0], thumbnail: "/products/coat.jpg" },
     { ...ORDER.items![0], thumbnail: "https://elsewhere.test/pixel" },
@@ -243,4 +243,26 @@ it("includes only product thumbnails served from the configured HTTPS storefront
   ] }, { url: "https://shop.example.test" });
   expect(html).toContain('src="https://shop.example.test/products/coat.jpg"');
   expect(html).not.toMatch(/elsewhere|javascript:/);
+});
+
+it("renders current and historical catalog photos without allowing arbitrary API URLs", () => {
+  const photos = [
+    "https://api.mariomikke.ru/static/coat.webp",
+    "https://api.mariomikke.shop/static/products/coat.jpg",
+  ];
+  const rejected = [
+    "http://api.mariomikke.ru/static/x.webp",
+    "https://api.mariomikke.ru.example.test/static/x.webp",
+    "https://api.mariomikke.ru:8000/static/x.webp",
+    "https://user@api.mariomikke.ru/static/x.webp",
+    "https://api.mariomikke.ru/static/x.svg",
+    "https://api.mariomikke.ru/static/../store/x.webp",
+    "https://api.mariomikke.ru/static/x.webp?token=private",
+    "https://api.mariomikke.ru/hooks/payment/tbank",
+  ];
+  const html = buildOrderEmailHtml({
+    ...ORDER, items: [...photos, ...rejected].map(thumbnail => ({ ...ORDER.items![0], thumbnail })),
+  }, { url: "https://mariomikke.ru" });
+  const externalImages = [...html.matchAll(/<img [^>]*src="(?!cid:)([^"]+)"/g)].map(match => match[1]);
+  expect(externalImages).toEqual(photos);
 });

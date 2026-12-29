@@ -11,6 +11,22 @@ HTTPS_PROXY_CIDRS="${HTTPS_PROXY_CIDRS:?Verified HTTPS load-balancer source CIDR
 
 cd "${PROJECT_DIR}"
 
+# A staging override may pin an older image. Require an explicit, reviewed
+# pair rather than silently dropping the carrier settings or reusing an old tag.
+compose_args=(--env-file "${ENV_FILE}" -f compose.production.yml)
+if [[ -n ${DELIVERY_CONFIG_DIR:-} ]]; then
+  for file in carrier.env compose.delivery.yml; do
+    if [[ ! -f "$DELIVERY_CONFIG_DIR/$file" || ! -r "$DELIVERY_CONFIG_DIR/$file" ]]; then
+      echo "Missing delivery configuration: $file" >&2
+      exit 1
+    fi
+  done
+  compose_args+=(--env-file "$DELIVERY_CONFIG_DIR/carrier.env" -f "$DELIVERY_CONFIG_DIR/compose.delivery.yml")
+elif [[ -d /opt/mario-releases/20261126-delivery ]]; then
+  echo "Review the existing delivery override and set DELIVERY_CONFIG_DIR before deployment." >&2
+  exit 1
+fi
+
 if [[ ! -f "${ENV_FILE}" ]]; then
   umask 077
   cat > "${ENV_FILE}" <<EOF
@@ -77,7 +93,7 @@ if ! grep -q '^ADMIN_BASIC_AUTH_HASH=' "${ENV_FILE}"; then
 fi
 
 compose() {
-  docker compose --env-file "${ENV_FILE}" -f compose.production.yml "$@"
+  docker compose "${compose_args[@]}" "$@"
 }
 
 # The production image runs as the official Node user (uid/gid 1000). Bind

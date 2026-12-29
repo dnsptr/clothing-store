@@ -6,12 +6,12 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 ARG NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY
 ARG NEXT_PUBLIC_MEDUSA_REGION_ID
+ARG NEXT_PUBLIC_MEDUSA_PAYMENT_PROVIDER_ID=""
 ARG NEXT_PUBLIC_YANDEX_METRIKA_ID
 ENV NEXT_TELEMETRY_DISABLED=1 BUILD_TARGET=timeweb NEXT_PUBLIC_DATA_MODE=medusa DATA_MODE=medusa \
     NEXT_PUBLIC_SITE_URL=https://mariomikke.ru MEDIA_ALLOWED_ORIGINS=https://api.mariomikke.shop \
     NEXT_PUBLIC_MEDUSA_BACKEND_URL=https://api.mariomikke.ru MEDUSA_BACKEND_URL=https://api.mariomikke.ru
-# docker export preserves files but discards the image environment.
-RUN node -e 'const {NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY:k,NEXT_PUBLIC_MEDUSA_REGION_ID:r,NEXT_PUBLIC_YANDEX_METRIKA_ID:id}=process.env; if(!/^pk_[a-zA-Z0-9_-]+$/.test(k)||!/^reg_[a-zA-Z0-9_-]+$/.test(r)||(id && !/^[1-9]\d{0,14}$/.test(id))) throw Error("Invalid storefront configuration"); require("fs").writeFileSync("storefront.env","MEDUSA_PUBLISHABLE_KEY="+k+"\nMEDUSA_REGION_ID="+r+"\n")' && npm run build
+RUN node scripts/prepare-timeweb.mjs && npm run build
 
 FROM node:24-bookworm-slim
 WORKDIR /app
