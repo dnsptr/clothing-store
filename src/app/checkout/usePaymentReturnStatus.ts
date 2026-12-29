@@ -53,12 +53,14 @@ export function usePaymentReturnStatus() {
                 method: "POST" as const, body: { cart_id: context.cartId },
                 ...(context.kind === "legacy" ? { cartAccessToken: context.cartAccessToken } : {}),
               };
-              void medusaRequest<{ token: string }>("/store/order-link", {
+              void medusaRequest<{ token: string; display_id?: number }>("/store/order-link", {
                 ...options,
                 signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
               }).then(data => {
                 if (!controller.signal.aborted && typeof data.token === "string" && /^[\w-]{64,256}$/.test(data.token)) {
-                  setState({ kind: "success", trackingToken: data.token });
+                  const number = data.display_id;
+                  setState({ kind: "success", trackingToken: data.token,
+                    orderNumber: typeof number === "number" && Number.isSafeInteger(number) && number > 0 ? number : undefined });
                 }
               }).catch(() => { /* Email and account remain available independently. */ });
               if (purchaseTrackingEnabled()) {

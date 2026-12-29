@@ -46,8 +46,10 @@ function ReturnIcon({ kind }: { readonly kind: ReturnIconKind }) {
   );
 }
 
-function ReturnActions({ children }: { readonly children: ReactNode }) {
-  return <div className={styles.returnActions}>{children}</div>;
+function ReturnActions({ children, support = true }: { readonly children: ReactNode; readonly support?: boolean }) {
+  return <div className={styles.returnActions}>{children}
+    {support && <Link href="/info/contacts" className={styles.returnButtonSecondary}>Связаться с магазином</Link>}
+  </div>;
 }
 
 function contentFor(state: PaymentReturnState, recheck: () => void): ReactNode {
@@ -79,9 +81,10 @@ function contentFor(state: PaymentReturnState, recheck: () => void): ReactNode {
           <ReturnIcon kind="success" />
           <h2 className={styles.returnTitle}>Оплата прошла успешно! Заказ оформлен.</h2>
           <p className={styles.returnText}>
+            {state.orderNumber && <><strong>Заказ № {state.orderNumber}</strong><br /></>}
             Спасибо за покупку! Мы приступим к сборке заказа.
           </p>
-          <ReturnActions>
+          <ReturnActions support={false}>
             {state.trackingToken
               ? <a href={`/order#${state.trackingToken}`} className={styles.submitBtn}>Посмотреть заказ</a>
               : <Link href="/account#orders" className={styles.submitBtn}>Мои заказы</Link>}

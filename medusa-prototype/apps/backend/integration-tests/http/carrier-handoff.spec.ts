@@ -482,6 +482,7 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           const token = linkResult.data.token;
           expect(token).toEqual(expect.any(String));
           const getGuest = async () => (await api.post("/store/order-tracking", { token }, { headers: publicKey })).data;
+          expect(linkResult.data).toEqual({ token, display_id: (await getGuest()).display_id });
           expect((await api.post("/store/order-tracking", { token: token + "a" }, { headers: publicKey, validateStatus: () => true })).status).toBe(404);
           const { order_id: internalId, ...publicShipment } = visible.data.shipments[0];
           expect(internalId).toBe(orderId);

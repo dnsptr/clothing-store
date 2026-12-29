@@ -21,6 +21,10 @@ export const VerifyCode = z.object({
 }).strict();
 
 export const ResetPassword = z.union([RequestCode, VerifyCode.pick({ email: true, code: true, password: true })]);
+const change = RequestCode.extend({ current: email, customer_id: z.string().min(1).max(128) });
+export const ChangeEmail = z.union([change, change.extend({
+  code: VerifyCode.shape.code, password: z.string().min(1).max(128),
+})]);
 
 export function authenticateAccountBridge(req: MedusaRequest, res: MedusaResponse) {
   res.setHeader("Cache-Control", "no-store");
@@ -69,7 +73,7 @@ export function respondLimited(res: MedusaResponse, retryAfter: number) {
 const defaultErrorHandler = errorHandler();
 export function accountEmailErrorHandler(error: unknown, req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   // Body parsing and the Store publishable-key middleware can fail before the handler.
-  if (req.method !== "POST" || !/^\/store\/account-email\/(request|verify|reset)\/?$/i.test(req.originalUrl.split("?", 1)[0])) {
+  if (req.method !== "POST" || !/^\/store\/account-email\/(request|verify|reset|change)\/?$/i.test(req.originalUrl.split("?", 1)[0])) {
     return defaultErrorHandler(error, req, res, next);
   }
   res.setHeader("Cache-Control", "no-store");

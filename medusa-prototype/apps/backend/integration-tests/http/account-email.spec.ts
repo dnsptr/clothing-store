@@ -1,8 +1,8 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import { ContainerRegistrationKeys, generateJwtToken, Modules } from "@medusajs/framework/utils";
-import { sendAccountEmailCode, sendPasswordChanged, sendResetCode } from "../../src/modules/customer-email-code/mailer";
+import { sendAccountNotice, sendChangeCode, sendAccountEmailCode, sendPasswordChanged, sendResetCode } from "../../src/modules/customer-email-code/mailer";
 
-jest.mock("../../src/modules/customer-email-code/mailer", () => ({ sendAccountEmailCode: jest.fn(), sendResetCode: jest.fn(), sendPasswordChanged: jest.fn() }));
+jest.mock("../../src/modules/customer-email-code/mailer", () => ({ sendAccountEmailCode: jest.fn(), sendAccountNotice: jest.fn(), sendChangeCode: jest.fn(), sendResetCode: jest.fn(), sendPasswordChanged: jest.fn() }));
 jest.setTimeout(180_000);
 
 const secret = "isolated-test-bridge-secret-not-for-deployment";
@@ -46,6 +46,8 @@ describe("Verified registration with the native Medusa customer and auth modules
     });
 
     beforeEach(async () => {
+      jest.mocked(sendChangeCode).mockReset().mockResolvedValue(true);
+      jest.mocked(sendAccountNotice).mockReset().mockResolvedValue(true);
       resetSender.mockReset().mockResolvedValue(true);
       jest.mocked(sendPasswordChanged).mockReset().mockResolvedValue(true);
       codeSender.mockReset().mockResolvedValue(true);
@@ -88,6 +90,36 @@ describe("Verified registration with the native Medusa customer and auth modules
         expect((await post(resetPath, { email, code: "111111", password })).status).toBe(400);
       }
       expect(resetSender).not.toHaveBeenCalled();
+    });
+
+    it("moves only a verified login and customer together after reauthentication", async () => {
+      const current = "old@example.test";
+      const other = "taken@example.test";
+      const email = "next@example.test";
+      const path = "/store/account-email/change";
+      await request(current);
+      const token = (await verify(current, codeSentTo(current))).data.token;
+      const customer_id = claims(token).actor_id;
+      const body = { email, current, customer_id };
+      expect((await post(path, body, "Bearer wrong")).status).toBe(401);
+      expect((await post(path, { ...body, customer_id: "another" })).status).toBe(409);
+      const attempt = async (target: string, pass = password) => {
+        const input = { ...body, email: target };
+        expect((await post(path, input)).status).toBe(200);
+        const code = jest.mocked(sendChangeCode).mock.calls.at(-1)![1];
+        return post(path, { ...input, code, password: pass });
+      };
+      expect((await attempt("wrong@example.test", "wrong-pass")).status).toBe(422);
+      await request(other);
+      await verify(other, codeSentTo(other));
+      expect((await attempt(other)).status).toBe(409);
+      expect((await login(current)).status).toBe(200);
+      expect((await attempt(email)).status).toBe(200);
+      expect((await login(current)).status).toBe(401);
+      const logged = await login(email);
+      expect(claims(logged.data.token).actor_id).toBe(customer_id);
+      expect((await get("/store/customers/me", logged.data.token)).data.customer.email).toBe(email);
+      expect(sendAccountNotice).toHaveBeenCalledWith(current, expect.any(String), expect.any(String));
     });
 
     it("isolates favorite lists, merges simultaneous device updates and rejects stale owners", async () => {

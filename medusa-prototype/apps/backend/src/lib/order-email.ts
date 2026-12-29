@@ -16,6 +16,8 @@
  * строками — тридцать строк кода, которые целиком видны в тесте.
  */
 
+import { customerLetter, escapeHtml, storefrontLink } from "./customer-letter";
+export { escapeHtml } from "./customer-letter";
 import {
   customerName,
   formatAddress,
@@ -27,6 +29,7 @@ import {
 
 /** Позиция заказа в письме: к полям для менеджера добавлена сумма строки. */
 export type OrderEmailItem = {
+  thumbnail?: string | null;
   title?: string | null;
   variant_title?: string | null;
   quantity?: number | null;
@@ -196,34 +199,9 @@ export function buildOrderEmailText(order: OrderForEmail, shop: ShopContacts = {
   return lines.join("\n");
 }
 
-/**
- * Экранирование для HTML-версии.
- *
- * В письмо попадают названия товаров и адрес, введённый покупателем. Кавычка
- * или угловая скобка в них сломала бы разметку, а специально составленное имя
- * — превратило бы письмо в площадку для чужого HTML.
- */
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+const CELL = 'style="padding:12px 4px;border-bottom:1px solid #e8dfd3;text-align:left;overflow-wrap:anywhere;"';
+const RIGHT = 'style="padding:12px 4px;border-bottom:1px solid #e8dfd3;text-align:right;white-space:nowrap;"';
 
-const CELL = 'style="padding:8px 12px;border-bottom:1px solid #e5e5e5;"';
-const CELL_RIGHT = 'style="padding:8px 12px;border-bottom:1px solid #e5e5e5;text-align:right;"';
-const TOTAL_CELL = 'style="padding:6px 12px;"';
-const TOTAL_CELL_RIGHT = 'style="padding:6px 12px;text-align:right;"';
-
-/**
- * HTML-версия письма.
- *
- * Стили только инлайновые и только простые: почтовые клиенты вырезают `<style>`
- * и не умеют современную вёрстку, а таблица с рамками отображается везде
- * одинаково. Ради письма о заказе городить адаптивный шаблон незачем.
- */
 export function buildOrderEmailHtml(order: OrderForEmail, shop: ShopContacts = {}): string {
   const currency = order.currency_code ?? "RUB";
   const items = order.items ?? [];
@@ -235,17 +213,12 @@ export function buildOrderEmailHtml(order: OrderForEmail, shop: ShopContacts = {
       : items
           .map((item) => {
             const quantity = item.quantity ?? 0;
-            const total =
-              item.total === null || item.total === undefined
-                ? formatAmount(item.unit_price, currency)
-                : formatAmount(item.total, currency);
-            return (
-              `<tr>` +
-              `<td ${CELL}>${esc(itemName(item))}</td>` +
-              `<td ${CELL_RIGHT}>${quantity} × ${esc(formatAmount(item.unit_price, currency))}</td>` +
-              `<td ${CELL_RIGHT}>${esc(total)}</td>` +
-              `</tr>`
-            );
+            const photo = item.thumbnail && shop.url ? storefrontLink(item.thumbnail, shop.url) : undefined;
+            const total = item.total == null ? "" : formatAmount(item.total, currency);
+            const thumb = photo ? `<td width="48" ${CELL}><img width="44" src="${esc(photo)}" alt="" style="width:44px;height:auto;display:block;"></td>` : "";
+            return `<tr>${thumb}<td ${photo ? "" : 'colspan="2"'} ${CELL}>${esc(itemName(item))}<br>
+              <span style="font-size:13px;color:#776457;">${quantity} × ${esc(formatAmount(item.unit_price, currency))}</span></td>
+              <td ${RIGHT}>${esc(total)}</td></tr>`;
           })
           .join("");
 
@@ -254,8 +227,8 @@ export function buildOrderEmailHtml(order: OrderForEmail, shop: ShopContacts = {
     const cell = bold ? `<strong>${text}</strong>` : text;
     const name = bold ? `<strong>${esc(label)}</strong>` : esc(label);
     return (
-      `<tr><td ${TOTAL_CELL}>${name}</td>` +
-      `<td ${TOTAL_CELL_RIGHT} colspan="2">${cell}</td></tr>`
+      `<tr><td colspan="2" ${CELL}>${name}</td>` +
+      `<td ${RIGHT}>${cell}</td></tr>`
     );
   };
 
@@ -268,30 +241,17 @@ export function buildOrderEmailHtml(order: OrderForEmail, shop: ShopContacts = {
     .map((line) => esc(line))
     .join("<br />");
 
-  const signature = signatureLines(shop).map((line) => esc(line)).join("<br />");
-
-  return [
-    '<!doctype html><html lang="ru"><head><meta charset="utf-8" />',
-    `<title>${esc(buildOrderEmailSubject(order, shop))}</title></head>`,
-    '<body style="margin:0;padding:24px;background:#ffffff;color:#111111;' +
-      'font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;">',
-    `<p>${esc(greeting(order))}</p>`,
-    `<p>Мы получили ваш заказ ${esc(orderNumber(order))}. Оплата подтверждена; заказ ожидает сборки.</p>`,
-    '<table role="presentation" cellpadding="0" cellspacing="0" ' +
-      'style="border-collapse:collapse;width:100%;max-width:560px;">',
-    "<tbody>",
-    rows,
-    totalsRow("Товары", itemsAmount(order)),
-    totalsRow("Доставка", order.shipping_total),
-    totalsRow("Итого", order.total, true),
-    "</tbody></table>",
-    `<p><strong>Доставка</strong><br />${deliveryLines}</p>`,
-    shop.trackingUrl ? `<p><a href="${esc(shop.trackingUrl)}">Посмотреть статус заказа</a> · ссылка действует 30 дней</p>` : "",
-    `<p><strong>Что дальше</strong><br />${esc(WHAT_NEXT)}</p>`,
-    `<p>${esc(CONTACT_INVITE)}</p>`,
-    `<p>${signature}</p>`,
-    "</body></html>",
-  ].join("");
+  return customerLetter({
+    title: `Заказ ${orderNumber(order)}`, section: "Оплата подтверждена",
+    lines: [greeting(order), "Спасибо за покупку! Скоро начнём сборку."],
+    detailsHtml: `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font:14px/21px Arial,Helvetica,sans-serif;color:#4f3e35;">
+      <tbody>${rows}${totalsRow("Товары", itemsAmount(order))}${totalsRow("Доставка", order.shipping_total)}${totalsRow("Итого", order.total, true)}</tbody>
+      </table>
+      <div style="background:#f8f6f1;margin:20px 0;padding:16px;text-align:left;font:14px/22px Arial,Helvetica,sans-serif;"><strong>Доставка</strong><br>${deliveryLines}</div>
+      <p style="font:14px/21px Arial,Helvetica,sans-serif;margin:0;">${esc(WHAT_NEXT)}</p>`,
+    action: { url: shop.trackingUrl, label: "Посмотреть заказ" },
+    footer: [shop.trackingUrl && "Ссылка на заказ действует 30 дней.", CONTACT_INVITE, ...signatureLines(shop)].filter(Boolean).join("\n"),
+  });
 }
 
 /** Письмо целиком: тема, текст и HTML собираются из одного и того же заказа. */

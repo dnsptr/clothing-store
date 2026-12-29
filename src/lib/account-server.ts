@@ -104,7 +104,7 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
 
   const customer = async (token: string) => customerFrom(await request("/store/customers/me", token));
 
-  async function emailCodeRequest(action: "request" | "verify" | "reset", body: RecordValue, clientIp: string) {
+  async function emailCodeRequest(action: "request" | "verify" | "reset" | "change", body: RecordValue, clientIp: string) {
     const emailSecret = env.ACCOUNT_EMAIL_CODE_SECRET;
     if (!emailSecret) throw new AccountError("Страница не найдена.", 404);
     if (emailSecret.length < 32) throw new AccountError("Личный кабинет временно недоступен. Попробуйте позже.", 503);
@@ -115,7 +115,9 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
         if (error.status === 401) {
           throw new AccountError(action === "verify" ? "Неверный или просроченный код." : "Не удалось запросить код. Попробуйте позже.", 401);
         }
-        if (action === "reset" && body.code && error.status === 400) {
+        if (action === "change" && error.status === 422) throw new AccountError("Проверьте текущий пароль и запросите новый код.", 422);
+        if (action === "change" && error.status === 409) throw new AccountError("Не удалось изменить email. Укажите другой адрес.", 409);
+        if ((action === "reset" || action === "change") && body.code && error.status === 400) {
           throw new AccountError("Неверный или просроченный код.", 400);
         }
         if (action === "verify" && error.status === 409) {
@@ -124,6 +126,23 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
       }
       throw error;
     }
+  }
+
+  async function changeEmail(token: string, input: RecordValue, clientIp: string, confirm: boolean) {
+    const email = accountEmail(input.email);
+    const owner = await customer(token);
+    const current = accountEmail(owner.email);
+    if (email === current) throw new AccountError("Укажите другой email.");
+    const body: RecordValue = { current, customer_id: owner.id, email };
+    if (confirm) {
+      const code = text(input.code);
+      if (!/^\d{6}$/.test(code) || code.length !== 6) throw new AccountError("Введите шестизначный код.");
+      body.code = code;
+      body.password = credentials(input, false).password;
+    }
+    const result = await emailCodeRequest("change", body, clientIp);
+    if (result.ok !== true) throw new AccountError("Попробуйте ещё раз позже.", 503);
+    return { ok: true };
   }
 
   async function resetPassword(input: RecordValue, clientIp: string) {
@@ -215,7 +234,7 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
 
   async function orders(token: string, offset: number) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new AccountError("Некорректная страница заказов.");
-    const query = new URLSearchParams({ limit: "20", offset: String(offset), order: "-created_at", fields: "id,display_id,status,created_at,total,currency_code,shipping_total,discount_total,items.id,items.product_id,items.title,items.variant_title,items.quantity,items.unit_price,items.total,shipping_methods.name" });
+    const query = new URLSearchParams({ limit: "20", offset: String(offset), order: "-created_at", fields: "id,display_id,status,created_at,total,currency_code,shipping_total,discount_total,items.id,items.product_id,items.variant_id,items.title,items.variant_title,items.quantity,items.unit_price,items.total,shipping_methods.name" });
     const data = await request(`/store/orders?${query}`, token);
     if (!Array.isArray(data.orders) || typeof data.count !== "number" || !Number.isSafeInteger(data.count) || data.count < 0) throw new AccountError("Не удалось загрузить заказы.", 502);
     const orders: AccountOrder[] = data.orders.map(value => {
@@ -224,7 +243,7 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
       return { id: text(row.id), display_id: Number(row.display_id), created_at: text(row.created_at), status: text(row.status), total: Number(row.total), currency_code: text(row.currency_code),
         shipping_total: amount(row.shipping_total), discount_total: amount(row.discount_total),
         shipping_methods: (Array.isArray(row.shipping_methods) ? row.shipping_methods : []).map(value => text(record(value).name)).filter(Boolean),
-        items: (Array.isArray(row.items) ? row.items : []).map(value => { const item = record(value); return { id: text(item.id), ...(text(item.product_id) ? { product_id: text(item.product_id) } : {}), title: text(item.title), variant_title: text(item.variant_title), quantity: Number(item.quantity), unit_price: Number(item.unit_price), total: amount(item.total) }; }),
+        items: (Array.isArray(row.items) ? row.items : []).map(value => { const item = record(value); return { id: text(item.id), ...(text(item.product_id) ? { product_id: text(item.product_id) } : {}), ...(text(item.variant_id) ? { variant_id: text(item.variant_id) } : {}), title: text(item.title), variant_title: text(item.variant_title), quantity: Number(item.quantity), unit_price: Number(item.unit_price), total: amount(item.total) }; }),
       };
     });
     if (orders.length) {
@@ -300,5 +319,5 @@ export function createAccountService(fetcher: typeof fetch = fetch, env: NodeJS.
     return result;
   }
 
-  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, resetPassword, profile, orders, favorites, returns, addresses, saveAddress, removeAddress, cart };
+  return { get emailCodeEnabled() { return emailCodeEnabled(); }, customer, login, register, requestCode, resetPassword, changeEmail, profile, orders, favorites, returns, addresses, saveAddress, removeAddress, cart };
 }

@@ -1,0 +1,24 @@
+.page {
+  display: grid;
+  grid-template-columns: 52fr 48fr;
+  margin-top: var(--site-chrome-height);
+  min-height: min(78svh, 900px);
+  background: var(--bg-soft);
+  color: var(--text-primary);
+}
+.photo { position: relative; }
+.photo img { object-fit: cover; object-position: 64% 15%; }
+.copy { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 72px 22px; }
+.copy h1 { font-family: var(--font-serif); font-size: clamp(52px, 5.6vw, 90px); line-height: .96; margin: 24px 0; }
+.copy p { max-width: 330px; line-height: 1.65; text-wrap: balance; }
+.label { text-transform: uppercase; letter-spacing: .22em; font-size: 11px; }
+.catalog { background: var(--text-primary); color: white; margin-top: 32px; padding: 18px 34px; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; }
+.catalog:hover { background: var(--accent); }
+.home { text-decoration: underline; text-underline-offset: 4px; padding: 16px; }
+@media (max-width: 700px) {
+  .page { grid-template-columns: 1fr; min-height: 0; }
+  .photo { height: min(34svh, 300px); }
+  .copy { padding: 34px 18px 28px; }
+  .copy h1 { margin: 16px 0; }
+  .catalog { margin-top: 22px; }
+}

@@ -234,3 +234,13 @@ describe("buildOrderEmail", () => {
     expect(email.text.length).toBeGreaterThan(0);
   });
 });
+
+it("includes only product thumbnails served from the configured HTTPS storefront", () => {
+  const html = buildOrderEmailHtml({ ...ORDER, items: [
+    { ...ORDER.items![0], thumbnail: "/products/coat.jpg" },
+    { ...ORDER.items![0], thumbnail: "https://elsewhere.test/pixel" },
+    { ...ORDER.items![0], thumbnail: "javascript:alert(1)" },
+  ] }, { url: "https://shop.example.test" });
+  expect(html).toContain('src="https://shop.example.test/products/coat.jpg"');
+  expect(html).not.toMatch(/elsewhere|javascript:/);
+});

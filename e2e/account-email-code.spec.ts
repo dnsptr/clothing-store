@@ -46,10 +46,12 @@ test("registration verifies email with resend, change of address and a wrong-cod
   await expect(code).toBeFocused();
   await expect(code).toHaveAttribute("autocomplete", "one-time-code");
   await expect(code).toHaveAttribute("inputmode", "numeric");
-  await expect(account.getByRole("button", { name: /можно через минуту/ })).toBeDisabled();
-  await page.clock.fastForward(60_001);
+  await expect(account.getByRole("button", { name: /Повторная отправка через/ })).toBeDisabled();
+  await page.clock.fastForward(10_000);
+  await expect(account.getByRole("button", { name: /Повторная отправка через 0:[45]\d/ })).toBeDisabled();
+  await page.clock.fastForward(50_001);
   await account.getByRole("button", { name: "Отправить код повторно", exact: true }).click();
-  await expect(account.getByRole("button", { name: /можно через минуту/ })).toBeDisabled();
+  await expect(account.getByRole("button", { name: /Повторная отправка через/ })).toBeDisabled();
 
   await account.getByRole("button", { name: "Изменить email" }).click();
   await expect(email).toBeFocused();
@@ -179,4 +181,48 @@ test("customer resets a forgotten password, retries an invalid code and signs in
   expect(submissions).toEqual([{ email }, ...["123456", "012345"].map(code => ({
     email, code, password, password_confirmation: password,
   }))]);
+});
+
+for (const changeEmail of [true, false]) {
+  test("profile confirms " + (changeEmail ? "a new email" : "a new password") + " on mobile", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    const owner = { id: "cus_test", email: "current@example.test", first_name: "Анна", last_name: "", phone: "" };
+    const email = changeEmail ? "next@example.test" : owner.email;
+    const calls: unknown[] = [];
+    await page.route("**/api/account/**", async route => {
+      const req = route.request();
+      const action = new URL(req.url()).pathname.split("/").pop();
+      if (action === "session") return route.fulfill({ json: { customer: owner, emailCodeEnabled: true } });
+      if (action === "favorites") return route.fulfill({ json: { owner: owner.id, products: [] } });
+      calls.push([action, req.postDataJSON()]);
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.goto("/account");
+    await page.getByRole("button", { name: /Понятно|Только необходимые/ }).click();
+    const main = page.getByRole("main");
+    const label = changeEmail ? "Изменить email" : "Изменить пароль";
+    await main.getByRole("button", { name: label }).click();
+    if (changeEmail) await main.getByLabel("Новый email").fill(email);
+    await main.getByRole("button", { name: "Получить код" }).click();
+    await main.getByLabel("Код из письма").fill("001234");
+    const password = "test-password";
+    await main.getByLabel(changeEmail ? "Текущий пароль" : "Новый пароль", { exact: true }).fill(password);
+    if (!changeEmail) await main.getByLabel("Повторите пароль").fill(password);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await main.getByRole("button", { name: label }).click();
+    await expect(main.getByText(/Войдите с новым/)).toBeVisible();
+    expect(calls).toEqual([
+      [changeEmail ? "request-change" : "request-reset", { email }],
+      [changeEmail ? "change-email" : "reset", { email, code: "001234", password, ...(!changeEmail && { password_confirmation: password }) }],
+    ]);
+  });
+}
+
+test("missing storefront pages offer a route back to shopping", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/missing-store-page");
+  const main = page.getByRole("main");
+  await expect(main.getByText("Ошибка 404")).toBeVisible();
+  await expect(main.getByRole("link", { name: "Перейти в каталог" })).toHaveAttribute("href", "/catalog");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

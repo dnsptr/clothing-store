@@ -31,6 +31,9 @@ import { getCartAccessToken } from "../lib/cartAccess";
 import { fetchYandexDeliveryQuote } from "../lib/yandex-delivery";
 import { trackMetricaProduct } from "../lib/metrica";
 
+// Only messages composed by the storefront are suitable for display during checkout.
+export class CheckoutError extends Error {}
+
 export interface CartItem {
   product: Product;
   selectedSize: string;
@@ -532,13 +535,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (!details.shippingOptionId) {
-      throw new Error("Не выбран способ доставки.");
+      throw new CheckoutError("Не выбран способ доставки.");
     }
     if (details.deliveryType === "yandex-pvz" &&
         (!details.yandexPvzId?.trim() || !details.yandexPvzName?.trim() ||
          !details.yandexPvzAddress?.trim() || !details.city.trim() ||
          !Number.isSafeInteger(details.yandexGeoId) || (details.yandexGeoId ?? 0) <= 0)) {
-      throw new Error("Выберите город и пункт выдачи Яндекс Маркет.");
+      throw new CheckoutError("Выберите город и пункт выдачи Яндекс Маркет.");
     }
 
     const cartId = await getMedusaCartId();
@@ -602,7 +605,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       (option) => option.id === details.shippingOptionId && option.type?.code === details.deliveryType,
     );
     if (!shippingOption) {
-      throw new Error(
+      throw new CheckoutError(
         "Выбранный способ доставки больше не доступен для этого адреса. Выберите другой.",
       );
     }
@@ -680,7 +683,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         typeof currentCart.total !== "number" || !Number.isFinite(currentCart.total) ||
         Math.round(currentCart.total * 100) !== Math.round(expectedTotal * 100)) {
       syncRemoteCart(currentCart);
-      throw new Error("Итог заказа изменился. Проверьте сумму и подтвердите заказ ещё раз.");
+      throw new CheckoutError("Итог заказа изменился. Проверьте сумму и подтвердите заказ ещё раз.");
     }
     const paymentCollection = await createMedusaPaymentCollection(cartId);
     let paymentSession: MedusaPaymentSession;
@@ -696,7 +699,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (decision.kind === "redirect") {
         return { type: "redirect", paymentUrl: decision.paymentUrl, returnToken: decision.returnToken, cartId, cartAccessToken };
       }
-      if (decision.kind === "reject") throw new Error(decision.message);
+      if (decision.kind === "reject") throw new CheckoutError(decision.message);
       paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal);
     }
 
@@ -710,7 +713,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         );
       }
       const decision = decideTbankSession([paymentSession], medusaPaymentProviderId, expectedTotal, currentCart.currency_code);
-      if (decision.kind !== "redirect") throw new Error(decision.kind === "reject" ? decision.message : "Платёжная сессия отсутствует.");
+      if (decision.kind !== "redirect") throw new CheckoutError(decision.kind === "reject" ? decision.message : "Платёжная сессия отсутствует.");
       return { type: "redirect", paymentUrl: decision.paymentUrl, returnToken: decision.returnToken, cartId, cartAccessToken };
     }
 

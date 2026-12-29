@@ -85,8 +85,8 @@ export async function GET(request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["login", "register", "request-code", "request-reset", "reset", "logout", "profile", "cart", "save-address", "remove-address", "favorites", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
-  const codeAction = ["request-code", "request-reset", "reset"].includes(action);
+  if (!["login", "register", "request-code", "request-reset", "reset", "request-change", "change-email", "logout", "profile", "cart", "save-address", "remove-address", "favorites", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  const codeAction = ["request-code", "request-reset", "reset", "request-change", "change-email"].includes(action);
   const verifiedRegistration = action === "register" && service.emailCodeEnabled;
   if (!isSameOrigin(request)) return reply({ message: "Недопустимый источник запроса." }, 403);
   if (codeAction && !service.emailCodeEnabled) return reply({ message: "Страница не найдена." }, 404);
@@ -110,6 +110,11 @@ export async function POST(request: NextRequest, context: Context) {
       return reply(await service.cart(token, body));
     }
     if (!token) return reply({ message: "Необходимо войти в личный кабинет." }, 401);
+    if (action === "request-change" || action === "change-email") {
+      const confirm = action === "change-email";
+      const result = reply(await service.changeEmail(token, body, accountClientIp(request), confirm));
+      return confirm ? clearCookie(result) : result;
+    }
     if (action === "favorites") return reply(await service.favorites(token, body));
     if (action === "returns") return reply(await service.returns(token, typeof body.order_id === "string" ? body.order_id : "", body));
     if (action === "save-address") return reply(await service.saveAddress(token, body));

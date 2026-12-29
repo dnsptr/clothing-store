@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import type { Shipment } from "@/lib/account";
 import styles from "./ShipmentProgress.module.css";
 
@@ -25,7 +26,7 @@ export default function ShipmentProgress({ shipment }: { shipment: Shipment }) {
     </div>}
     {shipment.store && <p>{shipment.store}</p>}
     {shipment.stage === "ready" && shipment.carrier !== "pickup" && <p>Проверьте адрес и срок хранения в сообщении перевозчика.</p>}
-    {shipment.stage === "attention" && <p>Если вам нужна помощь, свяжитесь с магазином.</p>}
+    {shipment.stage === "attention" && <p>Нужна помощь с доставкой? <Link href="/info/contacts">Написать или позвонить</Link></p>}
     {shipment.number && <div className={styles.row}>
       <span>Трек № {shipment.number}</span>
       <button type="button" onClick={copyNumber} aria-live="polite">{copy}</button>

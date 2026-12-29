@@ -506,6 +506,18 @@ textarea.formInput {
   .payment summary::after { grid-column: 3; grid-row: 1; }
 }
 
+.retryShipping {
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 0;
+  background: none;
+  border: 0;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
 .fieldError {
   font-family: var(--font-sans);
   font-size: 11px;

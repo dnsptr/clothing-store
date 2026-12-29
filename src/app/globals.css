@@ -163,3 +163,15 @@ input {
 .animate-fade-in {
   animation: fadeIn 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  button[aria-pressed="true"][aria-label*="избран"] svg {
+    animation: saveFavorite 320ms ease-out;
+  }
+}
+@keyframes saveFavorite {
+  0% { transform: scale(1); }
+  40% { transform: scale(.82); }
+  70% { transform: scale(1.13); }
+  100% { transform: scale(1); }
+}

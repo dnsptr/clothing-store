@@ -1,3 +1,4 @@
+import { customerLetter, storefrontLink } from "./customer-letter";
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
 import { getPublicCdekClient } from "../modules/cdek/public-api";
@@ -37,9 +38,14 @@ export async function notifyReturn(scope: MedusaContainer, row: Case) {
     const order = await readOrder(scope, row.order_id, row.customer_id);
     const { message, amount, number } = row.payload;
     const subject = `Возврат по заказу №${row.display_id}`;
-    const text = [subject, messages[row.status],
+    const details = [
       ["approved", "declined"].includes(row.status) && message, row.status === "waybill" && number,
-      amount && `Сумма — ${(amount / 100).toFixed(2)} ₽`, "Подробности доступны в разделе «Мои заказы»."].filter(Boolean).join("\n\n");
+      amount ? `Сумма — ${(amount / 100).toFixed(2)} ₽` : undefined, "Подробности доступны в разделе «Мои заказы»."];
+    const text = [subject, messages[row.status], ...details].filter(Boolean).join("\n\n");
+    const [title, ...instructions] = messages[row.status].split(". ");
+    const html = customerLetter({ section: subject, title: title.replace(/\.$/, ""),
+      lines: [instructions.join(". "), ...details],
+      action: { url: storefrontLink("/account#orders"), label: "Мои заказы" } });
     const recipients = [{ to: order.email, channel: "buyer", text }];
     if (row.status === "requested" && process.env.ORDER_NOTIFICATION_EMAIL) {
       recipients.push({ to: process.env.ORDER_NOTIFICATION_EMAIL, channel: "staff", text: subject + "\nПроверьте журнал возвратов." });
@@ -47,7 +53,7 @@ export async function notifyReturn(scope: MedusaContainer, row: Case) {
     await Promise.all(recipients.map(({ to, channel, text }) => {
       if (!to || !/^[^\s,;<>@]+@[^\s,;<>@]+$/.test(to)) conflict("Проверьте адрес уведомлений.");
       return scope.resolve(Modules.NOTIFICATION).createNotifications({
-        channel: "email", to, template: "customer-return", content: { subject, text },
+        channel: "email", to, template: "customer-return", content: { subject, text, html: channel === "buyer" ? html : undefined },
         resource_id: row.order_id, resource_type: "order", idempotency_key: [row.id, row.status, channel].join(":"),
       });
     }));

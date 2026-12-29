@@ -5,7 +5,7 @@ import { useAnalyticsPreference } from "@/components/Metrica";
 import { trackCheckoutStart } from "@/lib/metrica";
 import ProductPhoto from "../../components/ProductPhoto";
 import Link from "next/link";
-import { useCart } from "../../context/CartContext";
+import { CheckoutError, useCart } from "../../context/CartContext";
 import { useCatalog } from "../../context/CatalogContext";
 import { productImageSrc } from "../../lib/assets";
 import { formatPrice, formatPriceOrUnknown } from "../../lib/format";
@@ -525,9 +525,9 @@ export default function CheckoutClient() {
       if (!findShippingOption("own-courier-mkad", options)) {
         setOwnCourierMessage("Курьерская доставка по этому адресу недоступна.");
       }
-    } catch (error) {
+    } catch {
       if (requestId === ownCourierRequestRef.current) {
-        setOwnCourierMessage(error instanceof Error ? error.message : "Не удалось проверить доставку курьером.");
+        setOwnCourierMessage("Не удалось проверить доставку курьером. Проверьте адрес и попробуйте ещё раз.");
       }
     } finally {
       if (requestId === ownCourierRequestRef.current) setIsCheckingOwnCourier(false);
@@ -763,14 +763,14 @@ export default function CheckoutClient() {
           Math.round(shippingTotal * 100) !== Math.round(quotedYandexPrice! * 100))) {
         setYandexQuote(null);
         setYandexQuoteError({ stationId: validYandexPvz!.id, geoId: yandexGeoId!, items: cartItems });
-        throw new Error("Стоимость доставки изменилась. Выберите пункт выдачи ещё раз.");
+        throw new CheckoutError("Стоимость доставки изменилась. Выберите пункт выдачи ещё раз.");
       }
       if (shippingTotal === null || !Number.isFinite(shippingTotal) || shippingTotal < 0 ||
           total === null || !Number.isFinite(total) || total <= 0 || total < shippingTotal) {
-        throw new Error("Не удалось подтвердить итоговую стоимость заказа. Попробуйте ещё раз.");
+        throw new CheckoutError("Не удалось подтвердить итоговую стоимость заказа. Попробуйте ещё раз.");
       }
       if (deliveryType === "pickup-store" && shippingTotal !== 0) {
-        throw new Error("Не удалось подтвердить бесплатный самовывоз. Выберите магазин ещё раз.");
+        throw new CheckoutError("Не удалось подтвердить бесплатный самовывоз. Выберите магазин ещё раз.");
       }
       const currentQuote = { shippingOptionId: effectiveShippingOptionId, selection: quoteSelection, price: shippingTotal, total };
       const shownQuote = confirmedDeliveryQuote ?? (
@@ -797,7 +797,8 @@ export default function CheckoutClient() {
       }
       setOrderId(result.displayId ? String(result.displayId) : result.id);
     } catch (error) {
-      setSubmitMessage(error instanceof Error ? error.message : "Не удалось сохранить checkout.");
+      setSubmitMessage(error instanceof CheckoutError ? error.message
+        : "Не удалось завершить оформление. Если деньги списаны, не платите повторно и свяжитесь с магазином.");
     } finally {
       if (!redirectStarted) {
         isSubmittingRef.current = false;
@@ -1079,18 +1080,17 @@ export default function CheckoutClient() {
 
             <p className={`${styles.sectionTitle} ${styles.sectionTitleSpaced}`}>Способ доставки</p>
 
-            {shippingOptionsFailed && (
+            {shippingOptionsFailed ? (
               <p className={styles.fieldError} role="alert" style={{ marginBottom: 12 }}>
-                Не удалось загрузить доступные способы доставки. Оформление заказа временно недоступно.
+                Не удалось загрузить способы доставки.{" "}
+                <button className={styles.retryShipping} type="button" onClick={() => setShippingOptionsFailed(false)}>Попробовать ещё раз</button>
               </p>
-            )}
-
-            {/* Delivery Tabs */}
-            {shippingOptions === null ? (
-              <p className={styles.deliverySub}>Загружаем доступные способы доставки…</p>
+            ) : shippingOptions === null ? (
+              <p className={styles.deliverySub} role="status">Загружаем доступные способы доставки…</p>
             ) : availableDeliveryModes.length === 0 ? (
               <p className={styles.fieldError} role="alert">
-                Для этой корзины сейчас нет доступных способов доставки. Попробуйте позже.
+                Для этой корзины сейчас нет доступных способов доставки.{" "}
+                <Link className={styles.retryShipping} href="/info/contacts">Связаться с магазином</Link>
               </p>
             ) : (
               <div className={styles.deliveryTabs} role="tablist" aria-label="Способ доставки" aria-orientation="vertical">
@@ -1542,7 +1542,9 @@ export default function CheckoutClient() {
                 confirmedDeliveryQuote?.shippingOptionId === effectiveShippingOptionId
                   ? "Перейти к оплате" : "Подтвердить заказ"}
             </button>
-            {submitMessage && <p className={styles.formNote} role="alert">{submitMessage}</p>}
+            {submitMessage && <p className={styles.formNote} role="alert">{submitMessage}{" "}
+              <Link className={styles.retryShipping} href="/info/contacts">Контакты магазина</Link>
+            </p>}
 
           </form>
         </div>

@@ -66,8 +66,12 @@ it("separates tracking and pickup notices from staff-only delivery problems", as
   expect(transit).toMatchObject({ to: buyer, idempotency_key: "shipment:ful_1:transit:email" });
   expect(transit.content.text).toContain(tracking.number);
   checkLink(transit.content.text);
+  expect(transit.content.html).toContain("Отследить заказ");
+  expect(transit.content.html).toContain(tracking.number);
+  expect(attention.content.html).toBeUndefined();
   expect(pickup.to).toBe(buyer);
   expect(pickup.content.text).toContain("Первый этаж");
+  expect(pickup.content.html).toContain("Первый этаж");
   expect(attention.to).toBe(staff);
   expect(attention.content.text).not.toContain("/order#");
 });
@@ -85,6 +89,9 @@ it("distinguishes a return request, received goods and a confirmed refund, leavi
   expect(received.content.text).not.toContain("подтверждён банком");
   expect(refunded.content.text).toContain("подтверждён банком");
   expect(refunded.content.text).toContain("123.45 ₽");
+  expect(refunded.content.html).toContain("123.45 ₽");
+  expect(refunded.content.html).toContain("/account#orders");
+  expect(office.content.html).toBeUndefined();
   createNotifications.mockRejectedValueOnce(new Error("offline"));
   expect(await notifyReturn(scope, { ...row, status: "approved" })).toBe(false);
   delete process.env.SMTP_HOST;

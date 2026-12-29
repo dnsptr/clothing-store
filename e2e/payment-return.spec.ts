@@ -35,7 +35,7 @@ test.describe("Payment Return UI", () => {
         await route.fulfill({ contentType: "application/javascript", body: "/* offline */" });
       });
       await page.route("**/store/payment-return", route => route.fulfill({ json: { payment: "confirmed", order: "ready" } }));
-      await page.route("**/store/order-link", route => route.fulfill({ json: { token: "L".repeat(100) } }));
+      await page.route("**/store/order-link", route => route.fulfill({ json: { token: "L".repeat(100), display_id: 84 } }));
       await page.route("**/store/order-purchase", async route => {
         const req = route.request();
         expect(req.postDataJSON()).toEqual({ cart_id: RETURN_CARTS.ready });
@@ -48,6 +48,7 @@ test.describe("Payment Return UI", () => {
       });
       await page.goto(`${APP_URL}/checkout/success?mm_return=${credential}`);
       await expect(page.getByRole("link", { name: "Посмотреть заказ" })).toBeVisible();
+      await expect(page.getByText("Заказ № 84", { exact: true })).toBeVisible();
       await expect(page).toHaveURL(`${APP_URL}/checkout/success`);
       const queue = () => page.evaluate(() => window.mmEcommerce ?? []);
       if (consent === "analytics") {
@@ -102,6 +103,7 @@ test.describe("Payment Return UI", () => {
     }));
     await page.goto(`${APP_URL}/checkout/success?mm_return=${token}`);
     await expect(page.getByRole("heading", { name: "Ожидаем подтверждения оплаты" })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole("link", { name: "Связаться с магазином" })).toHaveAttribute("href", "/info/contacts");
     await expect(page.getByRole("link", { name: "Вернуться к оформлению" })).not.toBeVisible();
     confirmed = true;
     await page.getByRole("button", { name: "Проверить статус" }).click();

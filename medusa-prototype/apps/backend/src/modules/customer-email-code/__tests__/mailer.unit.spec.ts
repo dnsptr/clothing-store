@@ -49,7 +49,7 @@ it("requires TLS and submits a single mailbox, acknowledging only an SMTP accept
   }));
 });
 
-it.each(["sendAccountEmailCode", "sendResetCode"] as const)(
+it.each(["sendAccountEmailCode", "sendResetCode", "sendChangeCode"] as const)(
   "%s keeps a copyable code, a plain alternative and a self-contained banner",
   async (method) => {
     const email = "customer@example.test";
@@ -99,5 +99,6 @@ it("sends a reset code and a separate change notice without the code", async () 
   expect(reset.html).toContain("Смена пароля");
   expect(reset.html).not.toContain("регистраци");
   expect(changed).toMatchObject({ to: email, subject: "Пароль Mario Mikke изменён" });
-  expect(JSON.stringify(changed)).not.toContain("001234");
+  expect(changed.html).toContain("Пароль изменён");
+  expect(changed.html + changed.text).not.toContain("001234");
 });

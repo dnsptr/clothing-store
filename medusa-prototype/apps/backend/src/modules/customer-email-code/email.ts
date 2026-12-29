@@ -2,6 +2,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const copy = {
+  change: {
+    subject: "Новый адрес почты · Mario Mikke",
+    title: "Подтвердите новый email",
+    instruction: "Введите код в личном кабинете, чтобы изменить адрес почты.",
+    plain: "Код для изменения адреса почты",
+  },
   registration: {
     subject: "Код регистрации Mario Mikke",
     title: "Подтвердите почту",
@@ -27,17 +33,23 @@ function loadBanner() {
   }
 }
 
+export const bannerCid = "account-banner@mariomikke.shop";
+export function bannerAttachments() {
+  const image = loadBanner();
+  return image ? [{
+    filename: "mario-mikke.jpg", content: image, cid: bannerCid, contentType: "image/jpeg", contentDisposition: "inline" as const,
+  }] : [];
+}
+
 export function codeEmail(purpose: CodePurpose, code: string) {
   if (!/^[0-9]{6}$/.test(code) || code.length !== 6) throw new Error("Invalid email code");
   const { subject, title, instruction, plain } = copy[purpose];
   const notice = "Никому не сообщайте этот код.";
   const ignore = "Если вы его не запрашивали, удалите письмо.";
   const text = `${plain}: ${code}\n\nКод действует 10 минут. ${notice}\n${ignore}`;
-  const image = loadBanner();
-  const cid = "account-banner@mariomikke.shop";
-  const attachments = image ? [{
-    filename: "mario-mikke.jpg", content: image, cid, contentType: "image/jpeg", contentDisposition: "inline" as const,
-  }] : [];
+  const attachments = bannerAttachments();
+  const image = attachments.length;
+  const cid = bannerCid;
 
   // Use table layout and inline styles even when the client strips the head.
   // Keep the six digits in one text node for copying and one-time-code autofill.

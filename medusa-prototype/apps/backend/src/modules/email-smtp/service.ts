@@ -16,6 +16,7 @@
 import { AbstractNotificationProviderService, MedusaError } from "@medusajs/framework/utils";
 import type { Logger } from "@medusajs/framework/types";
 import type { NotificationTypes } from "@medusajs/types";
+import { bannerAttachments, bannerCid } from "../customer-email-code/email";
 import { createSmtpTransport, type SmtpTransport } from "./transport";
 
 export type EmailSmtpOptions = {
@@ -98,13 +99,15 @@ export class EmailSmtpNotificationProviderService extends AbstractNotificationPr
     const subject = notification.content?.subject?.trim();
 
     try {
+      const attachments = mapAttachments(notification.attachments);
+      const branded = html?.includes(`src="cid:${bannerCid}"`);
       const info = await this.transporter_.sendMail({
         from: notification.from?.trim() || this.options_.from,
         to,
         subject: subject || "Уведомление",
         text,
         html,
-        attachments: mapAttachments(notification.attachments),
+        attachments: branded ? [...bannerAttachments(), ...(attachments ?? [])] : attachments,
       });
 
       if (info.accepted.length !== 1 || info.rejected.length) {

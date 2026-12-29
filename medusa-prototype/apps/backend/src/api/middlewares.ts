@@ -75,6 +75,7 @@ export default defineMiddlewares({
     { matcher: "/store/account-email/request", methods: ["POST"], bodyParser: { sizeLimit: "1kb" } },
     { matcher: "/store/account-email/verify", methods: ["POST"], bodyParser: { sizeLimit: "4kb" } },
     { matcher: "/store/account-email/reset", methods: ["POST"], bodyParser: { sizeLimit: "4kb" } },
+    { matcher: "/store/account-email/change", methods: ["POST"], bodyParser: { sizeLimit: "4kb" } },
     { matcher: "/auth/:actor_type/:auth_provider/register", methods: ["POST"], middlewares: [rejectNativeCustomerRegistration] },
     { matcher: "/store/customers", methods: ["POST"], middlewares: [rejectNativeCustomerRegistration] },
     {

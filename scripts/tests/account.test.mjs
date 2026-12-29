@@ -603,3 +603,24 @@ test('password reset is same-origin, opt-in and clears the local cookie only on 
     assert.equal(options.redirect,'error');
   }
 });
+
+test('changing email binds the code to the logged-in owner and signs out only after success',async()=>{
+  const {api,calls}=service([{body:{customer}},{body:{ok:true}},{body:{customer}},{body:{ok:true}}],otpEnv);
+  const routesApi=routes(api);
+  const headers={cookie:'mm_customer_session=customer-token'};
+  const body={current:'forged@example.test',customer_id:'other',email:'New@Example.test',code:'001245',password:'password'};
+  const send=(action,h)=>routesApi.POST(post(action,{headers:h,body}),ctx(action));
+  assert.equal((await send('request-change',{})).status,401);
+  assert.equal((await send('change-email',{...headers,origin:'https://elsewhere.test'})).status,403);
+  const request=await send('request-change',headers);
+  assert.equal(request.status,200);
+  assert.equal(request.headers.get('set-cookie'),null);
+  const confirm=await send('change-email',headers);
+  assert.equal(confirm.status,200);
+  assert.match(confirm.headers.get('set-cookie'),/Max-Age=0/);
+  const safe={current:customer.email,customer_id:customer.id,email:'new@example.test'};
+  assert.deepEqual(JSON.parse(calls[1].options.body),safe);
+  assert.deepEqual(JSON.parse(calls[3].options.body),{...safe,code:body.code,password:body.password});
+  assert.equal(calls[0].options.headers.Authorization,'Bearer customer-token');
+  assert.equal(calls[1].options.headers.Authorization,'Bearer '+emailSecret);
+});

@@ -1,3 +1,4 @@
+import { customerLetter } from "./customer-letter";
 import type { INotificationModuleService, MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, MedusaError, Modules } from "@medusajs/framework/utils";
 import { deliveryStage, type DeliveryStage } from "./carrier-status";
@@ -36,19 +37,26 @@ export async function sendShipmentEmail(scope: MedusaContainer, id: string, carr
   if (!to || !/^[^\s,;<>@]+@[^\s,;<>@]+$/.test(to)) throw new MedusaError(MedusaError.Types.NOT_FOUND, "Missing notification recipient");
   const active = notice === "ready" || notice === "transit";
   const provider = carrier === "pickup" ? "Самовывоз" : carrier === "cdek" ? "СДЭК" : "Яндекс Доставка";
-  const subject = `Заказ №${order.display_id} · ${store ? "Готов к самовывозу" : messages[notice]}`;
-  const text = [
-    subject, provider,
+  const title = store && notice === "ready" ? "Готов к самовывозу" : messages[notice];
+  const subject = `Заказ №${order.display_id} · ${title}`;
+  const carrierLink = active && carrier === "yandex" && /^https:\/\/dostavka\.yandex\.ru\/route\/[\w-]{1,200}$/.test(tracking?.url ?? "")
+    ? tracking?.url : undefined;
+  const orderLink = !staff ? trackingUrl(order.id) : undefined;
+  const lines = [
+    provider,
     staff && `Проверьте отправление ${id} в админке. Статус перевозчика — ${tracking?.status}.`,
     active && carrier === "cdek" && tracking?.number && /^\d{1,30}$/.test(tracking.number) && `Трек-номер СДЭК — ${tracking.number}`,
-    active && carrier === "yandex" && tracking?.url,
     notice === "ready" && (store ? [store.name, store.address, store.workHours].join("\n") : "Проверьте адрес, часы работы и срок хранения в сообщении перевозчика."),
     notice === "cancelled" && "Отмена отправления не подтверждает возврат денег. Свяжитесь с магазином, чтобы уточнить дальнейшие действия.",
     notice === "returned" && "Сотрудник магазина проверит состав посылки.",
-    !staff && trackingUrl(order.id),
-  ].filter(Boolean).join("\n\n");
+  ];
+  const text = [subject, ...lines, carrierLink, orderLink].filter(Boolean).join("\n\n");
+  const html = staff ? undefined : customerLetter({
+    title, section: `Заказ №${order.display_id}`, lines,
+    action: { url: orderLink ?? carrierLink, label: active && carrier !== "pickup" ? "Отследить заказ" : "Посмотреть заказ" },
+  });
   await scope.resolve<INotificationModuleService>(Modules.NOTIFICATION).createNotifications({
-    to, channel: "email", template: "carrier-" + notice, content: { subject, text },
+    to, channel: "email", template: "carrier-" + notice, content: { subject, text, html },
     resource_id: order.id, resource_type: "order", idempotency_key: `shipment:${id}:${notice}:email`,
   });
 }

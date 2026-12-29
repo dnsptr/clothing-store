@@ -197,3 +197,18 @@
 .address p { margin: 4px 0; }
 .addressActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .order li small { display: block; margin-top: 3px; }
+
+.security { display: flex; gap: 8px 24px; flex-wrap: wrap; margin-top: 16px; }
+.securityForm { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--border-color); }
+.securityForm legend { font-size: 19px; margin-bottom: 16px; }
+.securityForm .helperText { overflow-wrap: anywhere; }
+.orderAction { display: inline-block; font: inherit; font-size: 13px; color: var(--text-primary); padding: 10px 0; text-align: left; text-decoration: underline; text-underline-offset: 4px; background: none; border: 0; cursor: pointer; }
+.orderAction:disabled { opacity: .65; }
+.reorder { min-width: 0; overflow-wrap: anywhere; }
+.order .reorder small { color: var(--text-secondary); }
+@media (max-width: 480px) {
+  .order li { gap: 10px; }
+  .orderProduct { gap: 8px; }
+  .orderProduct img { width: 44px; height: 60px; }
+  .profile .securityForm .fields { grid-template-columns: minmax(0, 1fr); }
+}

@@ -42,7 +42,7 @@ export interface AccountOrder {
   discount_total: number | null;
   shipping_methods: string[];
   shipments?: Shipment[];
-  items: { id: string; product_id?: string; title: string; variant_title: string; quantity: number; unit_price: number; total: number | null }[];
+  items: { id: string; product_id?: string; variant_id?: string; title: string; variant_title: string; quantity: number; unit_price: number; total: number | null }[];
 }
 
 export interface AccountAddress {

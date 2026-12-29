@@ -10,6 +10,8 @@ import { useCatalog } from "../../context/CatalogContext";
 import { notifyAccountChange } from "../../context/useFavorites";
 import ProductPhoto from "../../components/ProductPhoto";
 import ShipmentProgress from "../../components/ShipmentProgress";
+import AccountSecurity, { ResendButton } from "./AccountSecurity";
+import type { Product } from "../../lib/product";
 import AddressBook from "./AddressBook";
 import OrderReturns from "./OrderReturns";
 import styles from "./account.module.css";
@@ -31,9 +33,9 @@ function PasswordField({ newPassword, resetting }: { newPassword: boolean; reset
   </div>;
 }
 
-function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean; onSignedIn: (customer: AccountCustomer) => void }) {
+function AuthForm({ notice, emailCodeEnabled, onSignedIn }: { notice: string; emailCodeEnabled: boolean; onSignedIn: (customer: AccountCustomer) => void }) {
   const [mode, setMode] = useState<"login" | "register" | "reset">("login");
-  const [changed, setChanged] = useState(false);
+  const [changed, setChanged] = useState(notice);
   const [email, setEmail] = useState("");
   const [enterCode, setEnterCode] = useState(false);
   const [code, setCode] = useState("");
@@ -54,11 +56,7 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
   }, []);
 
   useEffect(() => () => pending.current?.abort(), []);
-  useEffect(() => {
-    if (!resendAt) return;
-    const timer = setTimeout(() => setResendAt(0), Math.max(0, resendAt - Date.now()));
-    return () => clearTimeout(timer);
-  }, [resendAt]);
+
 
   async function run(action: (signal: AbortSignal) => Promise<void>) {
     if (pending.current) return;
@@ -119,7 +117,7 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
         }, signal);
         if (!signal.aborted) {
           selectMode("login");
-          setChanged(true);
+          setChanged("Пароль изменён. Войдите с новым паролем.");
           notifyAccountChange();
         }
         return;
@@ -143,7 +141,7 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
   function selectMode(nextMode: typeof mode) {
     focusAfterStep.current = true;
     setMode(nextMode);
-    setChanged(false);
+    setChanged("");
     setResendAt(0);
     setEnterCode(false);
     setCode("");
@@ -156,7 +154,7 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
       <h1 id="account-auth-title">{resetting ? enterCode ? "Смена пароля" : "Восстановление пароля" : enterCode ? "Подтвердите почту" : registering ? "Регистрация" : "Вход в личный кабинет"}</h1>
       <form className={styles.form} onSubmit={submit} key={enterCode ? "verify" : mode}>
         <fieldset className={styles.fields} disabled={busy}>
-          {changed && <p role="status" className={styles.authHint}>Пароль изменён. Войдите с новым паролем.</p>}
+          {changed && <p role="status" className={styles.authHint}>{changed}</p>}
           {requestStep && <p className={styles.authHint}>{resetting ? "Укажите почту, с которой вы зарегистрировались." : "Отправим на почту код подтверждения. Он нужен только при регистрации."}</p>}
           {!enterCode && <label className={styles.field}>Email<input ref={focusField} className={styles.input} name="email" type="email" autoComplete={registering ? "email" : "username"} defaultValue={email} maxLength={254} required /></label>}
           {enterCode && <>
@@ -182,7 +180,7 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
           {error && <p className={styles.error} role="alert">{error}</p>}
           <button className={styles.primaryButton} type="submit" disabled={busy || (enterCode && code.length !== 6)}>{busy ? "Подождите…" : requestStep ? "Получить код" : resetting ? "Сохранить пароль" : registering ? "Создать аккаунт" : "Войти"}</button>
           {enterCode && <div className={styles.codeActions}>
-            <button type="button" className={styles.methodButton} onClick={() => void requestCode(email)} disabled={Boolean(resendAt)}>{resendAt ? "Отправить код повторно можно через минуту" : "Отправить код повторно"}</button>
+            <ResendButton key={resendAt} until={resendAt} resend={() => void requestCode(email)} />
             <button type="button" className={styles.methodButton} onClick={changeEmail}>Изменить email</button>
           </div>}
         </fieldset>
@@ -192,7 +190,7 @@ function AuthForm({ emailCodeEnabled, onSignedIn }: { emailCodeEnabled: boolean;
   </section>;
 }
 
-function Profile({ customer, onChange, onExpired }: { customer: AccountCustomer; onChange: (customer: AccountCustomer) => void; onExpired: () => void }) {
+function Profile({ customer, onChange, onExpired, onSecurityChange }: { onSecurityChange?: (notice: string) => void; customer: AccountCustomer; onChange: (customer: AccountCustomer) => void; onExpired: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -223,7 +221,31 @@ function Profile({ customer, onChange, onExpired }: { customer: AccountCustomer;
         <button className={styles.primaryButton} disabled={busy} type="submit">{busy ? "Сохраняем…" : "Сохранить изменения"}</button>
       </fieldset>
     </form>
+    {onSecurityChange && <AccountSecurity email={customer.email} onDone={onSecurityChange} />}
   </section>;
+}
+
+function CopyOrder({ number }: { number: number }) {
+  const [label, setLabel] = useState("Скопировать номер заказа");
+  async function copy() {
+    try { await navigator.clipboard.writeText(String(number)); setLabel("Номер скопирован"); }
+    catch { setLabel("Выделите номер заказа вручную"); }
+  }
+  return <button type="button" className={styles.orderAction} onClick={copy} aria-live="polite">{label}</button>;
+}
+
+function BuyAgain({ product, variantId }: { product: Product; variantId?: string }) {
+  const { addToCart } = useCart();
+  const [busy, setBusy] = useState(false);
+  const variant = product.variants.find(item => item.variantId === variantId && item.available);
+  if (!product.available || product.isSoldOut || product.isPreview) return <small>Нет в наличии</small>;
+  if (!variant) return <Link className={styles.orderAction} href={`/product/${product.id}`}>Выбрать вариант</Link>;
+  const color = product.colors.find(option => option.name === variant.options.Цвет) ?? { name: variant.options.Цвет ?? "", hex: "" };
+  return <button type="button" className={styles.orderAction} disabled={busy} onClick={async () => {
+    setBusy(true);
+    try { await addToCart({ product, selectedColor: color, selectedSize: variant.options.Размер ?? "", variantId: variant.variantId, quantity: 1 }); }
+    finally { setBusy(false); }
+  }}>{busy ? "Добавляем…" : `Купить снова · ${money(variant.price, "RUB")}`}</button>;
 }
 
 const statuses: Record<string, string> = { pending: "В обработке", completed: "Выполнен", canceled: "Отменён", archived: "В архиве", requires_action: "Требует внимания" };
@@ -268,14 +290,17 @@ function Orders({ onExpired }: { onExpired: () => void }) {
         <span>{money(order.total, order.currency_code)}</span>
         <span className={styles.disclosure} aria-hidden="true" />
       </summary>
+      <CopyOrder number={order.display_id} />
       <ul>{order.items.map(item => {
         const product = item.product_id ? products.find(p => p.productId === item.product_id) : undefined;
         const description = <span>{item.title} × {item.quantity}{item.variant_title && <small>{item.variant_title}</small>}</span>;
         return <li key={item.id}>
-          {product ? <Link className={styles.orderProduct} href={`/product/${product.id}`}>
+          {product ? <div className={styles.reorder}><Link className={styles.orderProduct} href={`/product/${product.id}`}>
             {product.images[0] && <ProductPhoto src={product.images[0]} alt="" width={60} height={80} />}
             {description}
-          </Link> : description}
+          </Link>
+            <BuyAgain product={product} variantId={item.variant_id} />
+          </div> : description}
           <span>{money(item.total ?? item.unit_price * item.quantity, order.currency_code)}</span>
         </li>;
       })}
@@ -289,7 +314,7 @@ function Orders({ onExpired }: { onExpired: () => void }) {
   </section>;
 }
 
-function AccountPanel({ customer, onChange, onLogout }: { customer: AccountCustomer; onChange: (customer: AccountCustomer) => void; onLogout: () => void }) {
+function AccountPanel({ customer, onChange, onLogout, emailCodeEnabled }: { emailCodeEnabled: boolean; customer: AccountCustomer; onChange: (customer: AccountCustomer) => void; onLogout: (notice?: string) => void }) {
   const readTab = () => ["#addresses", "#orders"].includes(window.location.hash) ? window.location.hash.slice(1) : "profile";
   const [tab, setTab] = useState(readTab);
   useEffect(() => {
@@ -334,7 +359,7 @@ function AccountPanel({ customer, onChange, onLogout }: { customer: AccountCusto
         <button type="button" aria-current={tab === "orders" ? "page" : undefined} onClick={() => selectTab("orders")}>Мои заказы</button>
         <Link href="/favorites">Избранное{favoriteCount > 0 && <span className={styles.favCount}> {favoriteCount}</span>}</Link>
       </nav>
-      {tab === "profile" ? <Profile customer={customer} onChange={onChange} onExpired={expired} /> : tab === "addresses" ? <AddressBook onExpired={expired} /> : <Orders onExpired={expired} />}
+      {tab === "profile" ? <Profile customer={customer} onChange={onChange} onExpired={expired} onSecurityChange={emailCodeEnabled ? onLogout : undefined} /> : tab === "addresses" ? <AddressBook onExpired={expired} /> : <Orders onExpired={expired} />}
     </div>
   </div>;
 }
@@ -358,9 +383,10 @@ export default function AccountClient() {
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [retry]);
-  const signedOut = useCallback(() => { notifyAccountChange(); setCustomer(null); }, []);
+  const [notice, setNotice] = useState("");
+  const signedOut = useCallback((message = "") => { notifyAccountChange(); setNotice(message); setCustomer(null); }, []);
   if (storefrontDataMode !== "medusa") return <main className={styles.page}><section className={styles.loginZone}><div className={styles.authPanel}><h1>Личный кабинет</h1><p className={styles.helperText}>Регистрация и вход доступны на основном сайте.</p><a href="https://www.mariomikke.shop/account" className={styles.catalogLink}>Открыть личный кабинет</a></div></section></main>;
   return <main className={styles.page}>
-    {loading ? <div className={styles.loginZone}><p role="status">Загружаем личный кабинет…</p></div> : error ? <section className={styles.loginZone}><div className={styles.authPanel}><h1>Личный кабинет</h1><p className={styles.error} role="alert">{error}</p><button type="button" className={styles.methodButton} onClick={() => { setLoading(true); setError(""); setRetry(value => value + 1); }}>Повторить</button></div></section> : customer ? <AccountPanel key={customer.id} customer={customer} onChange={setCustomer} onLogout={signedOut} /> : <AuthForm emailCodeEnabled={emailCodeEnabled} onSignedIn={setCustomer} />}
+    {loading ? <div className={styles.loginZone}><p role="status">Загружаем личный кабинет…</p></div> : error ? <section className={styles.loginZone}><div className={styles.authPanel}><h1>Личный кабинет</h1><p className={styles.error} role="alert">{error}</p><button type="button" className={styles.methodButton} onClick={() => { setLoading(true); setError(""); setRetry(value => value + 1); }}>Повторить</button></div></section> : customer ? <AccountPanel emailCodeEnabled={emailCodeEnabled} key={customer.id} customer={customer} onChange={setCustomer} onLogout={signedOut} /> : <AuthForm notice={notice} emailCodeEnabled={emailCodeEnabled} onSignedIn={setCustomer} />}
   </main>;
 }
