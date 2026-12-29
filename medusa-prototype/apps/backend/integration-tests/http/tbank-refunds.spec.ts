@@ -1,6 +1,7 @@
 import { requiredField } from "./required-field";
 import { setTimeout as delay } from "node:timers/promises";
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
+import { customerToken } from "./customer-token";
 import { ContainerRegistrationKeys, generateJwtToken, Modules, ProductStatus } from "@medusajs/framework/utils";
 import type { ConfigModule, IInventoryService, IUserModuleService } from "@medusajs/framework/types";
 import { createProductsWorkflow, createShippingOptionsWorkflow, createShippingProfilesWorkflow } from "@medusajs/core-flows";
@@ -160,17 +161,14 @@ describeTbank("T-Bank native refunds with PostgreSQL and an isolated bank", () =
       const f = await fixture();
       const container = getContainer();
       const { data: [order] } = await f.query.graph({ entity: "order", fields: ["id", "customer_id", "items.id"], filters: { id: f.orderId } });
-      const config = container.resolve<ConfigModule>(ContainerRegistrationKeys.CONFIG_MODULE);
-      const auth = (actor_id: string) => ({ ...f.publicHeaders, authorization: "Bearer " + generateJwtToken({
-        actor_id, actor_type: "customer", auth_identity_id: "fixture-return",
-      }, { secret: config.projectConfig.http.jwtSecret, expiresIn: "5m" }) });
-      const headers = auth(order.customer_id!);
+      const auth = async (id: string) => ({ ...f.publicHeaders, authorization: "Bearer " + await customerToken(container, id) });
+      const headers = await auth(order.customer_id!);
       const path = "/store/customer-returns";
       const url = path + "?order_id=" + f.orderId;
       const item = { id: order.items![0]!.id, quantity: 1 };
       const body = { order_id: f.orderId, key: "bbab462f-f6eb-494e-8ec2-67808dc6eab7", method: "store", items: [{ ...item, reason: "size" }] };
       expect((await api.get(url, { headers: f.publicHeaders, validateStatus: () => true })).status).toBe(401);
-      expect((await api.get(url, { headers: auth("cus_other"), validateStatus: () => true })).status).toBe(404);
+      expect((await api.get(url, { headers: await auth("cus_other"), validateStatus: () => true })).status).toBe(404);
       expect((await api.post(path, body, { headers, validateStatus: () => true })).status).toBe(409);
       const orders = container.resolve(Modules.ORDER);
       await orders.registerFulfillment({ order_id: f.orderId, items: [item] });

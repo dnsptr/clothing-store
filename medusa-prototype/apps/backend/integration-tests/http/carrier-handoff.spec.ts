@@ -1,4 +1,5 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
+import { customerToken } from "./customer-token";
 import type { AxiosInstance } from "axios";
 import { ContainerRegistrationKeys, generateJwtToken, Modules, ProductStatus } from "@medusajs/framework/utils";
 import type { ConfigModule, IInventoryService, IPaymentModuleService, IUserModuleService } from "@medusajs/framework/types";
@@ -464,21 +465,15 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           expect(refreshed.data.tracking.status).toBe("CREATED");
           const owner = (await query.graph({ entity: "order", fields: ["customer_id"], filters: { id: orderId } })).data[0].customer_id;
           expect(owner).toBeTruthy();
-          const config = container.resolve<ConfigModule>(ContainerRegistrationKeys.CONFIG_MODULE);
-          const owners = new Map<string, string>();
-          for (const customer_id of [owner!, "cus_other"]) {
-            const identity = await container.resolve(Modules.AUTH).createAuthIdentities({ app_metadata: { customer_id } });
-            owners.set(customer_id, identity.id);
-          }
-          const customerHeaders = (actor_id: string) => ({
+          const customerHeaders = async (actor_id: string) => ({
             "x-publishable-api-key": key.token,
-            authorization: "Bearer " + generateJwtToken({ actor_id, actor_type: "customer", auth_identity_id: owners.get(actor_id)! },
-              { secret: config.projectConfig.http.jwtSecret, expiresIn: "5m" }),
+            authorization: "Bearer " + await customerToken(container, actor_id),
           });
+          const ownerHeaders = await customerHeaders(owner!);
           const trackingPath = "/store/customer-shipments?ids=" + orderId;
           expect((await api.get(trackingPath, { headers, validateStatus: () => true })).status).toBe(401);
-          expect((await api.get(trackingPath, { headers: customerHeaders("cus_other") })).data.shipments).toEqual([]);
-          const visible = await api.get(trackingPath, { headers: customerHeaders(owner!) });
+          expect((await api.get(trackingPath, { headers: await customerHeaders("cus_other") })).data.shipments).toEqual([]);
+          const visible = await api.get(trackingPath, { headers: ownerHeaders });
           expect(visible.data.shipments).toEqual([{ order_id: orderId, carrier, status: "Заявка создана", stage: "preparing", checked_at: expect.any(String),
             ...(carrier === "cdek" ? { number: "123456789" } : { url: "https://dostavka.yandex.ru/route/test-id" }) }]);
           const publicKey = { "x-publishable-api-key": key.token };
@@ -511,7 +506,7 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
             { headers: adminHeaders, params: orderQuery });
           expect(cancelled.data.order.fulfillments[0].canceled_at).toBeTruthy();
           const history = [{ carrier, stage: "cancelled", status: "Отправление отменено" }];
-          expect((await api.get(trackingPath, { headers: customerHeaders(owner!) })).data.shipments).toEqual([{ order_id: orderId, ...history[0] }]);
+          expect((await api.get(trackingPath, { headers: ownerHeaders })).data.shipments).toEqual([{ order_id: orderId, ...history[0] }]);
           expect((await getGuest()).shipments).toEqual(history);
           const locations = await api.get<RegistryResponse>("/admin/dispatch-points", { headers: adminHeaders });
           expect(locations.data.count).toBe(1);
