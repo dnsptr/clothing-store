@@ -920,8 +920,9 @@ export interface MedusaProductsPage {
 export async function fetchMedusaProducts(
   params: FetchMedusaProductsParams,
   signal?: AbortSignal,
+  revalidate?: number,
 ): Promise<MedusaProductsPage> {
-  const regionId = await getRussianRegionId(signal);
+  const regionId = await getRussianRegionId(signal, revalidate);
   const query = new URLSearchParams({
     limit: String(params.limit),
     offset: String(params.offset),
@@ -935,6 +936,7 @@ export async function fetchMedusaProducts(
 
   const response = await medusaRequest(`/store/products?${query.toString()}`, {
     signal,
+    revalidate,
     parse: parseProductsResponse,
   });
 

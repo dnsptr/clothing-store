@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "check:release": "node scripts/check-release.mjs",
     "test:e2e": "playwright test",
-    "test": "npm run test:catalog && npm run test:delivery && npm run test:account && npm run test:content && npm run test:metrica",
+    "test": "npm run test:catalog && npm run test:delivery && npm run test:account && npm run test:content && npm run test:metrica && node --test scripts/tests/release-tools.test.mjs",
     "test:content": "node --test scripts/tests/site-content.test.mjs && node scripts/export-site-content-defaults.mjs --check",
     "test:account": "node --test scripts/tests/account.test.mjs",
     "test:metrica": "node --test scripts/tests/metrica.test.mjs",

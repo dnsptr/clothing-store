@@ -68,6 +68,7 @@ function ProductUnavailable() {
 interface ProductDetailClientProps {
   /** Route param. Always present, even when no product could be resolved. */
   productId: string;
+  variantId?: string;
   /**
    * Product resolved on the server — from Medusa in medusa mode, from the demo
    * catalog in mock mode. Non-null in the common case, which is what removed the
@@ -81,6 +82,7 @@ interface ProductDetailClientProps {
 
 export default function ProductDetailClient({
   productId,
+  variantId,
   initialProduct,
   serverError = false,
 }: ProductDetailClientProps) {
@@ -149,7 +151,7 @@ export default function ProductDetailClient({
     return (
       <>
         <Breadcrumbs items={productBreadcrumbs(product)} />
-        <ProductView product={product} />
+        <ProductView key={variantId} product={product} variantId={variantId} />
       </>
     );
   }
@@ -166,7 +168,7 @@ export default function ProductDetailClient({
   );
 }
 
-function ProductView({ product }: { product: Product }) {
+function ProductView({ product, variantId }: { product: Product; variantId?: string }) {
   const { addToCart, isCartMutating } = useCart();
   const preference = useAnalyticsPreference();
   const viewed = useRef("");
@@ -188,7 +190,8 @@ function ProductView({ product }: { product: Product }) {
   const soleSize = sizes[0] ?? "";
   const requiresSizeChoice = sizes.length > 1;
 
-  const defaultColor =
+  const linked = product.variants.find(v => v.variantId === variantId && v.available);
+  const defaultColor = colors.find(color => color.name === linked?.options.Цвет) ??
     colors.find((color) =>
       product.variants.some(
         (variant) => variant.available && variant.options.Цвет === color.name,
@@ -197,7 +200,7 @@ function ProductView({ product }: { product: Product }) {
   const [selectedColor, setSelectedColor] = useState(defaultColor);
   const gallery = selectedColor && product.colorGalleries && Object.hasOwn(product.colorGalleries, selectedColor.name)
     ? product.colorGalleries[selectedColor.name] : product.images;
-  const [selectedSize, setSelectedSize] = useState(isSingleSize ? soleSize : "");
+  const [selectedSize, setSelectedSize] = useState(isSingleSize ? soleSize : linked?.options.Размер ?? "");
   const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
   const [savedPhotoIndexes, setSavedPhotoIndexes] = useState<number[]>([]);
 

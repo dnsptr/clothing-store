@@ -72,6 +72,9 @@ try {
   writeFileSync(emptyEnv, "");
   const production = resolveStack("production");
   const baseline = production.services.medusa.environment;
+  check(baseline.STAFF_REQUIRE_MFA === "false" &&
+    resolveStack("production", { STAFF_REQUIRE_MFA: "true" }).services.medusa.environment.STAFF_REQUIRE_MFA === "true",
+    "Unexpected staff MFA policy");
   checkTimeweb(baseline);
   const configured = resolveStack("production", sample).services.medusa.environment;
   for (const [key, value] of Object.entries(sample)) {

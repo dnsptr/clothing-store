@@ -1,4 +1,6 @@
 import { requiredField } from "./required-field";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import { ContainerRegistrationKeys, generateJwtToken, Modules, ProductStatus } from "@medusajs/framework/utils";
@@ -395,6 +397,11 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
           expect(attempts[0].expected_amount_kopecks).toBe(amountKopecks);
           expect(orders).toHaveLength(1);
           expect((await holdStore.findPaymentHold(session.id))?.state).toBe("consumed");
+          // Project one hour forward without changing the order or creating a fiscal event.
+          const monitor = readFileSync(resolve(__dirname, "../../../../scripts/store-health.sql"), "utf8");
+          const database = container.resolve(ContainerRegistrationKeys.PG_CONNECTION);
+          const snapshot = await database.raw(monitor.replaceAll("now()", "(now() + interval '1 hour')"));
+          expect(snapshot.rows[0].json_build_object).toMatchObject({ order_missing: 0, receipt_missing: 1 });
           expect(payments).toHaveLength(1);
           expect(payments[0].captured_at).toBeTruthy();
           expect(status.data).toEqual({ payment: "confirmed", order: "ready" });

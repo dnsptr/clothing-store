@@ -77,7 +77,7 @@ const PRODUCT = {
   title: "Baseline coat",
   handle: "mario-mikke-baseline-coat",
   metadata: { frontend_id: "baseline-coat", colors: [{ name: "Black", hex: "#111111" }] },
-  images: [],
+  images: [{ url: "/products/1/1-1.jpg" }],
   categories: [{ name: "Outerwear", handle: "outerwear" }],
   options: [{ id: "option_size", title: "Размер", values: [{ value: "M" }] }],
   variants: [{
