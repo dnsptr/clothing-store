@@ -465,9 +465,14 @@ describeCarriers("Carrier handoff origins through native HTTP and PostgreSQL (of
           const owner = (await query.graph({ entity: "order", fields: ["customer_id"], filters: { id: orderId } })).data[0].customer_id;
           expect(owner).toBeTruthy();
           const config = container.resolve<ConfigModule>(ContainerRegistrationKeys.CONFIG_MODULE);
+          const owners = new Map<string, string>();
+          for (const customer_id of [owner!, "cus_other"]) {
+            const identity = await container.resolve(Modules.AUTH).createAuthIdentities({ app_metadata: { customer_id } });
+            owners.set(customer_id, identity.id);
+          }
           const customerHeaders = (actor_id: string) => ({
             "x-publishable-api-key": key.token,
-            authorization: "Bearer " + generateJwtToken({ actor_id, actor_type: "customer", auth_identity_id: "buyer-fixture" },
+            authorization: "Bearer " + generateJwtToken({ actor_id, actor_type: "customer", auth_identity_id: owners.get(actor_id)! },
               { secret: config.projectConfig.http.jwtSecret, expiresIn: "5m" }),
           });
           const trackingPath = "/store/customer-shipments?ids=" + orderId;

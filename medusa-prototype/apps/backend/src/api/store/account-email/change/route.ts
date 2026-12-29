@@ -4,6 +4,7 @@ import { sendAccountNotice, sendChangeCode } from "../../../../modules/customer-
 import { resetTarget } from "../../../../modules/customer-email-code/reset";
 import { consumeAccountEmailCode, invalidateAccountEmailCode, reserveAccountEmailCode } from "../../../../modules/customer-email-code/state";
 import { authenticateAccountBridge, ChangeEmail, respondLimited } from "../http";
+import { revokeCustomerSessions } from "../../../../modules/customer-email-code/session";
 
 export const AUTHENTICATE = false;
 
@@ -61,6 +62,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     // One transaction keeps login and profile consistent even on a unique-key race.
     await tx("customer").where({ id: customer_id }).update({ email, updated_at: tx.fn.now() });
     await tx("provider_identity").where({ id: target.provider }).update({ entity_id: email, updated_at: tx.fn.now() });
+    await revokeCustomerSessions(tx, target.identity);
     return "changed";
   }).catch(error => {
     if (error?.code === "23505") return "conflict";

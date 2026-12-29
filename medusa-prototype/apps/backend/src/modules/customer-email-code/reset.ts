@@ -1,6 +1,7 @@
 import type { Knex } from "@medusajs/framework/mikro-orm/knex";
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
+import { revokeCustomerSessions } from "./session";
 
 type Target = { provider: string; identity: string; customer: string };
 
@@ -43,6 +44,8 @@ export async function changeVerifiedPassword(scope: MedusaContainer, email: stri
     const current = await resetTarget(tx, email, true);
     if (!current || resetKey(email, current) !== key) return false;
     const result = await scope.resolve(Modules.AUTH).updateProvider("emailpass", { entity_id: email, password });
-    return result.success && result.authIdentity?.id === current.identity;
+    if (!result.success || result.authIdentity?.id !== current.identity) return false;
+    await revokeCustomerSessions(tx, current.identity);
+    return true;
   });
 }

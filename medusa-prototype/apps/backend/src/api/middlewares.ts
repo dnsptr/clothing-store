@@ -30,6 +30,7 @@ import { requireCheckoutAccess, requireInlineCartAddresses } from "./store/check
 import { requireUnchangedPaymentCart } from "./store/payment-cart-guard";
 import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSaleablePayment } from "./store/onec-sale-guard";
 import { accountEmailErrorHandler, rejectNativeCustomerRegistration } from "./store/account-email/http";
+import { rejectRevokedCustomerSession } from "./store/account-email/session";
 import { actions as returnActions } from "../lib/return-case";
 
 const readRefund = authorize([
@@ -68,6 +69,11 @@ const requirePaidPickup: typeof requirePaidOrderForFulfillment = async (req, res
 export default defineMiddlewares({
   errorHandler: accountEmailErrorHandler,
   routes: [
+    { matcher: "/store/*", middlewares: [rejectRevokedCustomerSession] },
+    { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [rejectRevokedCustomerSession] },
+    { matcher: "/auth/session", methods: ["POST"], middlewares: [rejectRevokedCustomerSession] },
+    { matcher: "/auth/mfa/*", middlewares: [rejectRevokedCustomerSession] },
+    { matcher: "/auth/verification/*", middlewares: [rejectRevokedCustomerSession] },
     { matcher: "/admin/*", method: ["POST", "DELETE"], middlewares: [recordStaffAction] },
     { matcher: "/admin/staff-audit", method: "GET", middlewares: [authenticate("user", ["session", "bearer"])] },
     { matcher: "/admin/content/site", method: "GET", middlewares: [authenticate("user", ["session", "bearer"]), authorize([{ resource: "store", operation: PolicyOperation.read }])] },

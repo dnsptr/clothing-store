@@ -75,6 +75,14 @@ describe("Verified registration with the native Medusa customer and auth modules
       const next = "new-password-test-fixture";
       await request(email);
       const registered = await verify(email, codeSentTo(email));
+      const otherDevice = (await login(email)).data.token;
+      const session = await post("/auth/session", {}, `Bearer ${otherDevice}`);
+      expect(session.status).toBe(200);
+      const cookie = session.headers["set-cookie"]!.map((value: string) => value.split(";")[0]).join("; ");
+      const current = () => api.get("/store/customers/me", {
+        headers: { "x-publishable-api-key": key, cookie }, validateStatus: () => true,
+      });
+      expect((await current()).status).toBe(200);
       const reset = (code: string) => post(resetPath, { email, code, password: next });
       expect((await post(resetPath, { email }, "Bearer wrong")).status).toBe(401);
       expect((await reset(codeSentTo(email))).status).toBe(400);
@@ -87,9 +95,17 @@ describe("Verified registration with the native Medusa customer and auth modules
       const results = await Promise.all([reset(code), reset(code)]);
       expect(results.map(r => r.status).sort()).toEqual([200, 400]);
       expect(results.find(r => r.status === 200)?.data).toEqual({ ok: true });
+      expect((await current()).status).toBe(401);
+      for (const old of [registered.data.token, otherDevice]) {
+        expect((await get("/store/customers/me", old)).status).toBe(401);
+        expect((await post("/auth/token/refresh", {}, `Bearer ${old}`)).status).toBe(401);
+        expect((await post("/auth/session", {}, `Bearer ${old}`)).status).toBe(401);
+      }
       expect((await login(email)).status).toBe(401);
       const logged = await login(email, next);
       expect(logged.status).toBe(200);
+      expect((await get("/store/customers/me", logged.data.token)).status).toBe(200);
+      expect((await post("/auth/token/refresh", {}, `Bearer ${logged.data.token}`)).status).toBe(200);
       expect(claims(logged.data.token).actor_id).toBe(claims(registered.data.token).actor_id);
       expect(sendPasswordChanged).toHaveBeenCalledTimes(1);
       expect(sendPasswordChanged).toHaveBeenCalledWith(email);
@@ -127,7 +143,10 @@ describe("Verified registration with the native Medusa customer and auth modules
       await verify(other, codeSentTo(other));
       expect((await attempt(other)).status).toBe(409);
       expect((await login(current)).status).toBe(200);
+      expect((await get("/store/customers/me", token)).status).toBe(200);
       expect((await attempt(email)).status).toBe(200);
+      expect((await get("/store/customers/me", token)).status).toBe(401);
+      expect((await post("/auth/token/refresh", {}, `Bearer ${token}`)).status).toBe(401);
       expect((await login(current)).status).toBe(401);
       const logged = await login(email);
       expect(claims(logged.data.token).actor_id).toBe(customer_id);
