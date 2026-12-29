@@ -182,14 +182,16 @@ services:
           TS=$$(date +%Y%m%d_%H%M%S)
           TMP="/backups/.medusa_$$TS.dump.part"
           if pg_dump -h 127.0.0.1 -U medusa -Fc medusa_backend > "$$TMP" \
-            && pg_restore --list "$$TMP" > /dev/null 2>&1; then
-            gzip -c "$$TMP" > "/backups/medusa_$$TS.dump.gz"
+            && pg_restore --list "$$TMP" > /dev/null 2>&1 \
+            && gzip -c "$$TMP" > "$$TMP.gz" \
+            && gzip -t "$$TMP.gz" \
+            && mv "$$TMP.gz" "/backups/medusa_$$TS.dump.gz"; then
             rm -f "$$TMP"
             find /backups -name '*.dump.gz' -mtime +7 -delete
-            find /backups -name '*.dump.part' -mtime +1 -delete
+            find /backups -name '*.dump.part*' -mtime +1 -delete
             echo "[pg_backup] ok: medusa_$$TS.dump.gz"
           else
-            rm -f "$$TMP"
+            rm -f "$$TMP" "$$TMP.gz"
             echo "[pg_backup] FAILED at $$TS — старые копии сохранены" >&2
           fi
           sleep 86400

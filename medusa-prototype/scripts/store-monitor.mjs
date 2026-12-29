@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { get } from "node:https";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,6 +84,13 @@ export async function checkStore(env, request = probe, query = database) {
       if (!await freshBackup(env.MONITOR_BACKUP_DIR, Date.now())) issues.push("Нет свежей копии БД за 26 часов");
     } catch { issues.push("Каталог резервных копий недоступен"); }
   }
+  if (env.BACKUP_SUCCESS_FILE) {
+    // The marker is private to the backup user. Only metadata is needed.
+    const time = await lstat(env.BACKUP_SUCCESS_FILE)
+      .then(info => info.isFile() && info.size > 0 ? info.mtimeMs : NaN).catch(() => NaN);
+    const age = Date.now() - time;
+    if (!Number.isFinite(age) || age < 0 || age > 26 * 3600_000) issues.push("Нет подтверждения внешней копии за 26 часов");
+  }
   return issues.sort();
 }
 
@@ -95,7 +102,7 @@ export function notification(previous, issues, now) {
 }
 
 async function run(env) {
-  if (env.MONITOR_PUBLIC === "false" && env.MONITOR_DB !== "true" && !env.MONITOR_BACKUP_DIR) throw new Error();
+  if (env.MONITOR_PUBLIC === "false" && env.MONITOR_DB !== "true" && !env.MONITOR_BACKUP_DIR && !env.BACKUP_SUCCESS_FILE) throw new Error();
   const issues = await checkStore(env);
   console.log(issues.join("\n") || "OK");
   process.exitCode = issues.length ? 1 : 0;

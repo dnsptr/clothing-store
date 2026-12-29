@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { backup } from "../../medusa-prototype/scripts/store-backup.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkStore, databaseIssues, notification, freshBackup } from "../../medusa-prototype/scripts/store-monitor.mjs";
@@ -78,4 +79,30 @@ test("backups must be recent, non-empty and complete", async () => {
     assert.equal(await freshBackup(dir, Date.now() + 1000), true);
     assert.equal(await freshBackup(dir, Date.now() + 27 * 3600000), false);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("off-site job only marks success after compression and repository checks", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "backup-test-")));
+  const env = { BACKUP_SOURCE: root, BACKUP_SUCCESS_FILE: join(root, "success"), MONITOR_PUBLIC: "false",
+    RESTIC_REPOSITORY_FILE: "fixture-repo", RESTIC_PASSWORD_FILE: "fixture-key" };
+  try {
+    await mkdir(join(root, "static"));
+    await mkdir(join(root, "backups"));
+    const file = join(root, "backups", "medusa_20261229_010203.dump.gz");
+    await writeFile(file, "fixture");
+    const calls = [];
+    await assert.rejects(backup(env, async (bin, args) => {
+      if (args[0] === "check") throw Error("failed check");
+    }));
+    assert.equal((await checkStore(env)).length, 1);
+    await backup(env, async (bin, args) => calls.push([bin, ...args]));
+    assert.deepEqual(calls.map(c => c.slice(0, 2)), [["gzip", "-t"], ["restic", "backup"], ["restic", "check"]]);
+    assert.deepEqual(calls[1].slice(-2), [file, join(root, "static")]);
+    assert.deepEqual(await checkStore(env), []);
+    const stale = new Date(Date.now() - 27 * 3600000);
+    await utimes(env.BACKUP_SUCCESS_FILE, stale, stale);
+    assert.equal((await checkStore(env)).length, 1);
+    await writeFile(env.BACKUP_SUCCESS_FILE, "");
+    assert.equal((await checkStore(env)).length, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

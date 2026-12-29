@@ -14,6 +14,10 @@ if (!/^pk_[a-zA-Z0-9_-]+$/.test(key) || !/^reg_[a-zA-Z0-9_-]+$/.test(region) ||
 if (provider !== "" && provider !== "pp_tbank_tbank") {
   throw new Error("Invalid NEXT_PUBLIC_MEDUSA_PAYMENT_PROVIDER_ID for Timeweb");
 }
+for (const name of ["NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION", "NEXT_PUBLIC_YANDEX_VERIFICATION"]) {
+  const value = process.env[name];
+  if (value && !/^[a-zA-Z0-9_-]{1,256}$/.test(value)) throw new Error("Invalid verification tag: " + name);
+}
 
 // docker export preserves files but drops the image environment. Only these
 // public values belong in the bundle. Account credentials stay on the host.

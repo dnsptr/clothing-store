@@ -1,0 +1,17 @@
+[Unit]
+Description=Mario Mikke storefront and order checks
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=mm-monitor
+StateDirectory=mm-monitor
+StateDirectoryMode=0700
+EnvironmentFile=/etc/mario-mikke/monitor.env
+ExecStart=/usr/bin/node /opt/mm-ops/store-monitor.mjs
+TimeoutStartSec=50
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

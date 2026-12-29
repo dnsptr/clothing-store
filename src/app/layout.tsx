@@ -31,6 +31,10 @@ const description = "Коллекции женской одежды Mario Mikke.
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
+  verification: {
+    google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || undefined,
+    yandex: process.env.NEXT_PUBLIC_YANDEX_VERIFICATION || undefined,
+  },
   ...(process.env.BUILD_TARGET === "pages" && { robots: { index: false, follow: false } }),
   title,
   description,
