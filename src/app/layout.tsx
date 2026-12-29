@@ -24,24 +24,32 @@ const inter = Inter({
 // http://localhost:3000 and warns at build time. Overridable per environment;
 // note that the GitHub Pages demo therefore points its canonical at the real
 // store rather than competing with it in search results.
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.mariomikke.shop";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://mariomikke.ru";
+
+const title = "Mario Mikke | Интернет-магазин женской одежды";
+const description = "Коллекции женской одежды Mario Mikke. Выберите модель и размер, посмотрите фотографии и узнайте о доставке и самовывозе.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: "Mario Mikke | Premium Clothing Store",
-  description: "Minimalist and elegant online clothing store by Mario Mikke",
+  verification: {
+    google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || undefined,
+    yandex: process.env.NEXT_PUBLIC_YANDEX_VERIFICATION || undefined,
+  },
+  ...(process.env.BUILD_TARGET === "pages" && { robots: { index: false, follow: false } }),
+  title,
+  description,
   applicationName: "Mario Mikke",
   openGraph: {
-    title: "Mario Mikke | Premium Clothing Store",
-    description: "Minimalist and elegant online clothing store by Mario Mikke",
+    title,
+    description,
     siteName: "Mario Mikke",
     locale: "ru_RU",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Mario Mikke | Premium Clothing Store",
-    description: "Minimalist and elegant online clothing store by Mario Mikke",
+    title,
+    description,
   },
 };
 

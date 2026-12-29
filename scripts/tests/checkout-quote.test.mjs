@@ -51,6 +51,7 @@ test('bank redirects reject credentials and alternate ports rather than creating
     'https://securepay.tinkoff.ru:8443/payment/existing',
     'https://attacker@securepay.tinkoff.ru/payment/existing',
     'https://securepay.tinkoff.ru.attacker.test/payment/existing',
+    'https://pay.linksecurepayment.com.attacker.test/payment/existing',
   ]) {
     assert.equal(policy.decideTbankSession([{ ...session, data: { paymentUrl } }], session.provider_id, 1899, 'rub').kind, 'reject');
   }

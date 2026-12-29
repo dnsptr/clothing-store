@@ -16,8 +16,8 @@
 import { AbstractNotificationProviderService, MedusaError } from "@medusajs/framework/utils";
 import type { Logger } from "@medusajs/framework/types";
 import type { NotificationTypes } from "@medusajs/types";
-import type { Transporter } from "nodemailer";
-import { createSmtpTransport } from "./transport";
+import { bannerAttachments, bannerCid } from "../customer-email-code/email";
+import { createSmtpTransport, type SmtpTransport } from "./transport";
 
 export type EmailSmtpOptions = {
   host: string;
@@ -42,7 +42,7 @@ export class EmailSmtpNotificationProviderService extends AbstractNotificationPr
 
   protected readonly logger_: Logger;
   protected readonly options_: EmailSmtpOptions;
-  protected readonly transporter_: Transporter;
+  protected readonly transporter_: SmtpTransport;
 
   static validateOptions(options: Record<string, unknown>): void {
     for (const key of REQUIRED_OPTIONS) {
@@ -75,6 +75,10 @@ export class EmailSmtpNotificationProviderService extends AbstractNotificationPr
       );
     }
 
+    if (!/^[^\s,;<>@:"()]+@[^\s,;<>@:"()]+$/.test(to)) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "email-smtp: нужен один адрес получателя");
+    }
+
     const text = notification.content?.text?.trim() ? notification.content.text : undefined;
     const html = notification.content?.html?.trim() ? notification.content.html : undefined;
 
@@ -95,25 +99,26 @@ export class EmailSmtpNotificationProviderService extends AbstractNotificationPr
     const subject = notification.content?.subject?.trim();
 
     try {
+      const attachments = mapAttachments(notification.attachments);
+      const branded = html?.includes(`src="cid:${bannerCid}"`);
       const info = await this.transporter_.sendMail({
         from: notification.from?.trim() || this.options_.from,
         to,
         subject: subject || "Уведомление",
         text,
         html,
-        attachments: mapAttachments(notification.attachments),
+        attachments: branded ? [...bannerAttachments(), ...(attachments ?? [])] : attachments,
       });
 
-      return { id: info?.messageId ? String(info.messageId) : undefined };
+      if (info.accepted.length !== 1 || info.rejected.length) {
+        throw new Error("SMTP recipient not accepted");
+      }
+      return { id: info.messageId ? String(info.messageId) : undefined };
     } catch (error) {
-      // Причина отказа SMTP (аутентификация, лимит, неверный адрес) видна
-      // только в тексте ошибки — в журнал уведомлений уходит именно она.
-      throw new MedusaError(
-        MedusaError.Types.UNEXPECTED_STATE,
-        `email-smtp: письмо не отправлено: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+      // The relay can echo addresses, credentials and message bodies in its response.
+      const code = error && typeof error === "object" && "responseCode" in error ? error.responseCode : undefined;
+      const reason = typeof code === "number" && Number.isInteger(code) && code >= 400 && code < 600 ? ` (SMTP ${code})` : "";
+      throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, `email-smtp: письмо не отправлено${reason}`);
     }
   }
 }

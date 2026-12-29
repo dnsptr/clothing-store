@@ -1,8 +1,6 @@
 import { MedusaContainer } from "@medusajs/framework";
 import {
   ContainerRegistrationKeys,
-  ModuleRegistrationName,
-  Modules,
   ProductStatus,
 } from "@medusajs/framework/utils";
 import {
@@ -12,7 +10,6 @@ import {
   createProductCategoriesWorkflow,
   createProductsWorkflow,
   createRegionsWorkflow,
-  createShippingOptionsWorkflow,
   createTaxRegionsWorkflow,
   deleteProductsWorkflow,
   updateProductOptionsWorkflow,
@@ -25,16 +22,7 @@ import {
   resolveVariantPackaging,
   VariantPackagingFields,
 } from "./data/mario-mikke-catalog";
-import {
-  MANUAL_FULFILLMENT_PROVIDER_ID,
-  resolveDeliveryShippingOptions,
-} from "../modules/cdek/shipping-options";
-import { parseCdekEnvironment } from "../modules/cdek/config";
-import { CDEK_OPTION_COURIER, CDEK_OPTION_PVZ } from "../modules/cdek/provider-id";
-import { parseYandexDeliveryEnvironment } from "../modules/yandex-delivery/config";
-import { YANDEX_OPTION_PVZ } from "../modules/yandex-delivery/provider-id";
-import { parseOwnCourierEnvironment } from "../modules/own-courier/config";
-import { OWN_COURIER_OPTION, OWN_COURIER_RULE } from "../modules/own-courier/provider-id";
+import { configureShipping } from "./configure-shipping";
 
 const IMPORT_SOURCE = "mario-mikke-demo";
 // Размеры упакованного товара берутся только из замера конкретного товара.
@@ -88,9 +76,7 @@ type ExecArgs = {
 
 export default async function importMarioMikkeCatalog({ container }: ExecArgs) {
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER);
-  const link = container.resolve(ContainerRegistrationKeys.LINK);
   const query = container.resolve(ContainerRegistrationKeys.QUERY);
-  const fulfillmentModuleService = container.resolve(ModuleRegistrationName.FULFILLMENT);
   const storefrontUrl = (
     process.env.STOREFRONT_URL || "http://localhost:3000"
   ).replace(/\/$/, "");
@@ -200,7 +186,7 @@ export default async function importMarioMikkeCatalog({ container }: ExecArgs) {
 
   const { data: stockLocations } = await query.graph({
     entity: "stock_location",
-    fields: ["id", "name", "fulfillment_providers.id"],
+    fields: ["id", "name"],
   });
   const stockLocation = stockLocations[0];
 
@@ -210,145 +196,7 @@ export default async function importMarioMikkeCatalog({ container }: ExecArgs) {
     );
   }
 
-  const deliveryOptionsToEnsure = resolveDeliveryShippingOptions({
-    cdekEnabled: parseCdekEnvironment(process.env).enabled,
-    yandexEnabled: parseYandexDeliveryEnvironment(process.env).enabled,
-    ownCourierEnabled: parseOwnCourierEnvironment(process.env).enabled,
-  });
-  const linkedProviderIds = new Set(
-    (stockLocation.fulfillment_providers || []).map((provider) => provider?.id),
-  );
-  const deliveryProviderIds = new Set(
-    deliveryOptionsToEnsure
-      .map((option) => option.providerId)
-      .filter((providerId) => providerId !== MANUAL_FULFILLMENT_PROVIDER_ID),
-  );
-  for (const providerId of deliveryProviderIds) {
-    if (!linkedProviderIds.has(providerId)) {
-      await link.create({
-        [Modules.STOCK_LOCATION]: { stock_location_id: stockLocation.id },
-        [Modules.FULFILLMENT]: { fulfillment_provider_id: providerId },
-      });
-    }
-  }
-
-  const { data: fulfillmentSets } = await query.graph({
-    entity: "fulfillment_set",
-    fields: ["id", "name", "service_zones.id"],
-  });
-  const existingRuFulfillmentSet = fulfillmentSets.find(
-    (fulfillmentSet) => fulfillmentSet.name === "MVP Россия delivery",
-  );
-  let ruServiceZoneId = existingRuFulfillmentSet?.service_zones[0]?.id;
-
-  if (!ruServiceZoneId) {
-    const createdRuFulfillmentSet = await fulfillmentModuleService.createFulfillmentSets({
-      name: "MVP Россия delivery",
-      type: "shipping",
-      service_zones: [
-        {
-          name: "Россия",
-          geo_zones: [{ country_code: "ru", type: "country" }],
-        },
-      ],
-    });
-    ruServiceZoneId = createdRuFulfillmentSet.service_zones[0]?.id;
-    await link.create({
-      [Modules.STOCK_LOCATION]: { stock_location_id: stockLocation.id },
-      [Modules.FULFILLMENT]: { fulfillment_set_id: createdRuFulfillmentSet.id },
-    });
-  }
-
-  if (!ruServiceZoneId) {
-    throw new Error("RU fulfillment set has no service zone.");
-  }
-
-  const { data: shippingOptions } = await query.graph({
-    entity: "shipping_option",
-    fields: ["id", "name", "service_zone_id", "type.code"],
-  });
-
-  // Старый тестовый бесплатный тариф и выключенные перевозчики должны
-  // исчезнуть из списка способов доставки. Исторические заказы сохраняем.
-  const activeCodes = new Set(deliveryOptionsToEnsure.map((option) => option.code));
-  const knownOptions = resolveDeliveryShippingOptions({
-    cdekEnabled: true, yandexEnabled: true, ownCourierEnabled: true,
-  });
-  for (const existing of shippingOptions) {
-    if (
-      existing.type?.code === "mvp-ru" || existing.name === "MVP доставка по России" ||
-      existing.type?.code === "pochta-parcel" || existing.type?.code === "pochta-courier" ||
-      existing.name === "Почта России — Посылка в отделение" ||
-      existing.name === "Почта России — Курьерская доставка" ||
-      knownOptions.some((option) =>
-        !activeCodes.has(option.code) && (existing.type?.code === option.code || existing.name === option.name))
-    ) {
-      await fulfillmentModuleService.updateShippingOptions(existing.id, {
-        rules: [
-          { attribute: "enabled_in_store", value: "false", operator: "eq" },
-          { attribute: "is_return", value: "false", operator: "eq" },
-        ],
-      });
-    }
-  }
-
-
-  const calculatedDeliveryCodes = new Set<string>([
-    CDEK_OPTION_PVZ, CDEK_OPTION_COURIER, YANDEX_OPTION_PVZ, OWN_COURIER_OPTION,
-  ]);
-  for (const opt of deliveryOptionsToEnsure) {
-    const existing = shippingOptions.find(
-      (option) => option.type?.code === opt.code || option.name === opt.name,
-    );
-    if (!existing) {
-      await createShippingOptionsWorkflow(container).run({
-        input: [
-          {
-            name: opt.name,
-            ...(calculatedDeliveryCodes.has(opt.code)
-              ? { price_type: "calculated" as const }
-              : { price_type: "flat" as const, prices: [{ currency_code: "rub", amount: 0 }] }),
-            provider_id: opt.providerId,
-            service_zone_id: ruServiceZoneId,
-            shipping_profile_id: shippingProfile.id,
-            type: {
-              label: opt.label,
-              description: opt.description,
-              code: opt.code,
-            },
-            data: { id: opt.code },
-
-            rules: [
-              { attribute: "enabled_in_store", value: "true", operator: "eq" },
-              { attribute: "is_return", value: "false", operator: "eq" },
-              ...(opt.code === OWN_COURIER_OPTION
-                ? [{ attribute: OWN_COURIER_RULE, value: "true", operator: "eq" as const }]
-                : []),
-            ],
-          },
-        ],
-      });
-    } else {
-      await fulfillmentModuleService.updateShippingOptions(existing.id, {
-        price_type: calculatedDeliveryCodes.has(opt.code) ? "calculated" : "flat",
-        rules: [
-          { attribute: "enabled_in_store", value: "true", operator: "eq" },
-          { attribute: "is_return", value: "false", operator: "eq" },
-          ...(opt.code === OWN_COURIER_OPTION
-            ? [{ attribute: OWN_COURIER_RULE, value: "true", operator: "eq" as const }]
-            : []),
-        ],
-        provider_id: opt.providerId,
-        service_zone_id: ruServiceZoneId,
-        type: {
-          label: opt.label,
-          description: opt.description,
-          code: opt.code,
-        },
-        data: { id: opt.code },
-      });
-    }
-  }
+  await configureShipping(container, stockLocation.id, shippingProfile.id, false);
 
   // ---------------------------------------------------------------------------
   // DEPRECATED (remove after BOOT-002): starter demo product cleanup.

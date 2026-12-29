@@ -152,6 +152,33 @@ describe("parseTbankEnvironment", () => {
     });
   });
 
+  it.each([
+    ["TBANK_FAIL_URL", "https://mariomikke.shop/checkout/fail"],
+    ["TBANK_FAIL_URL", "https://mariomikke.ru/checkout/fail"],
+    ["TBANK_NOTIFICATION_URL", "https://api.mariomikke.ru/hooks/payment/tbank"],
+    ["STOREFRONT_URL", "https://mariomikke.ru"],
+    ["PUBLIC_BACKEND_URL", "https://api.mariomikke.ru"],
+  ])("rejects a conflicting %s even if the host is approved", (name, value) => {
+    expect(() => parseTbankEnvironment({ ...VALID_ENABLED_ENVIRONMENT, [name]: value }))
+      .toThrow(expect.objectContaining({ variables: [name] }));
+  });
+
+  it("keeps the buyer on the .ru storefront and notifies the .ru API", () => {
+    const result = parseTbankEnvironment({
+      ...VALID_ENABLED_ENVIRONMENT,
+      STOREFRONT_URL: "https://mariomikke.ru/",
+      PUBLIC_BACKEND_URL: "https://api.mariomikke.ru",
+      TBANK_SUCCESS_URL: "https://mariomikke.ru/checkout/success",
+      TBANK_FAIL_URL: "https://mariomikke.ru/checkout/fail",
+      TBANK_NOTIFICATION_URL: "https://api.mariomikke.ru/hooks/payment/tbank",
+    });
+    expect(result).toMatchObject({ enabled: true, options: {
+      successUrl: "https://mariomikke.ru/checkout/success",
+      failUrl: "https://mariomikke.ru/checkout/fail",
+      notificationUrl: "https://api.mariomikke.ru/hooks/payment/tbank",
+    } });
+  });
+
   it("does not include credential values in validation errors", () => {
     const secret = "must-not-appear-in-errors";
     const environment = {

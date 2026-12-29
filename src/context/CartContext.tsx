@@ -2,6 +2,8 @@
 
 import React, { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Product } from "../data/mockData";
+import { useFavorites } from "./useFavorites";
+export { FAVORITES_STORAGE_KEY } from "./useFavorites";
 import { useCatalog } from "./CatalogContext";
 import {
   addMedusaCartLineItem,
@@ -15,6 +17,7 @@ import {
   listMedusaShippingOptions,
   mapCartLineToProduct,
   medusaPaymentProviderId,
+  type CheckoutAcceptance,
   type MedusaPaymentSession,
   type MedusaShippingOption,
   type MedusaCartLine,
@@ -28,6 +31,9 @@ import { decideTbankSession } from "../lib/paymentSessionPolicy";
 import { getCartAccessToken } from "../lib/cartAccess";
 import { fetchYandexDeliveryQuote } from "../lib/yandex-delivery";
 import { trackMetricaProduct } from "../lib/metrica";
+
+// Only messages composed by the storefront are suitable for display during checkout.
+export class CheckoutError extends Error {}
 
 export interface CartItem {
   product: Product;
@@ -78,7 +84,7 @@ export interface OwnCourierAvailabilityAddress {
 }
 
 type CheckoutCompletion =
-  | { type: "redirect"; paymentUrl: string; cartId: string; cartAccessToken: string }
+  | { type: "redirect"; paymentUrl: string; cartId: string; cartAccessToken: string; returnToken?: string }
   | { type: "order"; id: string; displayId?: number | null };
 
 type PreparedCheckoutPrice = { shippingTotal: number | null; total: number | null };
@@ -94,7 +100,7 @@ interface CartContextType {
   checkOwnCourierAvailability: (address: OwnCourierAvailabilityAddress) => Promise<MedusaShippingOption[]>;
   getShippingOptions: () => Promise<MedusaShippingOption[]>;
   getYandexDeliveryQuote: (stationId: string, geoId: number) => Promise<number>;
-  completeCheckout: (expectedTotal: number) => Promise<CheckoutCompletion>;
+  completeCheckout: (expectedTotal: number, acceptance: CheckoutAcceptance) => Promise<CheckoutCompletion>;
   toggleCart: () => void;
   setIsCartOpen: (isOpen: boolean) => void;
   cartCount: number;
@@ -113,6 +119,8 @@ interface CartContextType {
   dismissCartAddition: () => void;
   favoriteProductIds: string[];
   favoriteCount: number;
+  favoritesLoading: boolean;
+  favoritesNotice: string;
   toggleFavorite: (productId: string) => void;
   removeFavorite: (productId: string) => void;
   isFavorite: (productId: string) => boolean;
@@ -126,7 +134,7 @@ interface CartContextType {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 export const CART_STORAGE_KEY = `clothing-store-cart-${storefrontDataMode}`;
 export const MEDUSA_CART_STORAGE_KEY = "clothing-store-medusa-cart";
-export const FAVORITES_STORAGE_KEY = "clothing-store-favorites";
+
 
 export function getStoredCartId(): string | null {
   if (typeof window === "undefined") return null;
@@ -158,8 +166,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCartHydrated, setIsCartHydrated] = useState(false);
-  const [favoriteProductIds, setFavoriteProductIds] = useState<string[]>([]);
-  const [isFavoritesHydrated, setIsFavoritesHydrated] = useState(false);
+  const { favoriteProductIds, favoritesLoading, favoritesNotice, toggleFavorite, removeFavorite } =
+    useFavorites(storefrontDataMode === "medusa");
   const [serverCartTotal, setServerCartTotal] = useState<number | null>(null);
   const [serverCartTotals, setServerCartTotals] = useState({ subtotal: 0, shipping: 0, tax: 0, discount: 0 });
   const [mutationCount, setMutationCount] = useState(0);
@@ -340,39 +348,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     );
   }, [cartItems, isCartHydrated]);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    try {
-      const savedFavorites = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
-      const parsedFavorites: unknown = savedFavorites ? JSON.parse(savedFavorites) : [];
-      const nextFavorites = Array.isArray(parsedFavorites)
-        ? parsedFavorites.filter((id): id is string => typeof id === "string")
-        : [];
-
-      window.setTimeout(() => {
-        if (!isMounted) return;
-        setFavoriteProductIds([...new Set(nextFavorites)]);
-        setIsFavoritesHydrated(true);
-      }, 0);
-    } catch {
-      window.localStorage.removeItem(FAVORITES_STORAGE_KEY);
-      window.setTimeout(() => {
-        if (!isMounted) return;
-        setIsFavoritesHydrated(true);
-      }, 0);
-    }
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isFavoritesHydrated) return;
-
-    window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favoriteProductIds));
-  }, [favoriteProductIds, isFavoritesHydrated]);
 
   const getMedusaCartId = async () => {
     const existingCartId = window.localStorage.getItem(MEDUSA_CART_STORAGE_KEY);
@@ -561,13 +536,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (!details.shippingOptionId) {
-      throw new Error("Не выбран способ доставки.");
+      throw new CheckoutError("Не выбран способ доставки.");
     }
     if (details.deliveryType === "yandex-pvz" &&
         (!details.yandexPvzId?.trim() || !details.yandexPvzName?.trim() ||
          !details.yandexPvzAddress?.trim() || !details.city.trim() ||
          !Number.isSafeInteger(details.yandexGeoId) || (details.yandexGeoId ?? 0) <= 0)) {
-      throw new Error("Выберите город и пункт выдачи Яндекс Маркет.");
+      throw new CheckoutError("Выберите город и пункт выдачи Яндекс Маркет.");
     }
 
     const cartId = await getMedusaCartId();
@@ -631,7 +606,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       (option) => option.id === details.shippingOptionId && option.type?.code === details.deliveryType,
     );
     if (!shippingOption) {
-      throw new Error(
+      throw new CheckoutError(
         "Выбранный способ доставки больше не доступен для этого адреса. Выберите другой.",
       );
     }
@@ -696,7 +671,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     return fetchYandexDeliveryQuote(await getMedusaCartId(), stationId, geoId);
   };
 
-  const completeCheckout = (expectedTotal: number) => enqueueCartMutation<CheckoutCompletion>(async () => {
+  const completeCheckout = (expectedTotal: number, acceptance: CheckoutAcceptance) => enqueueCartMutation<CheckoutCompletion>(async () => {
     if (!isMedusaConfigured) {
       throw new Error("Checkout requires Medusa mode with a configured Store API.");
     }
@@ -709,12 +684,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         typeof currentCart.total !== "number" || !Number.isFinite(currentCart.total) ||
         Math.round(currentCart.total * 100) !== Math.round(expectedTotal * 100)) {
       syncRemoteCart(currentCart);
-      throw new Error("Итог заказа изменился. Проверьте сумму и подтвердите заказ ещё раз.");
+      throw new CheckoutError("Итог заказа изменился. Проверьте сумму и подтвердите заказ ещё раз.");
     }
     const paymentCollection = await createMedusaPaymentCollection(cartId);
     let paymentSession: MedusaPaymentSession;
     if (medusaPaymentProviderId === "pp_system_default") {
-      paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal);
+      paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal, acceptance);
     } else {
       const decision = decideTbankSession(
         paymentCollection.payment_sessions,
@@ -723,10 +698,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         currentCart.currency_code,
       );
       if (decision.kind === "redirect") {
-        return { type: "redirect", paymentUrl: decision.paymentUrl, cartId, cartAccessToken };
+        return { type: "redirect", paymentUrl: decision.paymentUrl, returnToken: decision.returnToken, cartId, cartAccessToken };
       }
-      if (decision.kind === "reject") throw new Error(decision.message);
-      paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal);
+      if (decision.kind === "reject") throw new CheckoutError(decision.message);
+      paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal, acceptance);
     }
 
     // Встроенный провайдер оставлен только для локального/e2e escape hatch.
@@ -739,8 +714,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         );
       }
       const decision = decideTbankSession([paymentSession], medusaPaymentProviderId, expectedTotal, currentCart.currency_code);
-      if (decision.kind !== "redirect") throw new Error(decision.kind === "reject" ? decision.message : "Платёжная сессия отсутствует.");
-      return { type: "redirect", paymentUrl: decision.paymentUrl, cartId, cartAccessToken };
+      if (decision.kind !== "redirect") throw new CheckoutError(decision.kind === "reject" ? decision.message : "Платёжная сессия отсутствует.");
+      return { type: "redirect", paymentUrl: decision.paymentUrl, returnToken: decision.returnToken, cartId, cartAccessToken };
     }
 
     const response = await completeMedusaCart(cartId);
@@ -762,18 +737,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setCartItems([]);
     setServerCartTotal(null);
     setServerCartTotals({ subtotal: 0, shipping: 0, tax: 0, discount: 0 });
-  };
-
-  const toggleFavorite = (productId: string) => {
-    setFavoriteProductIds((previous) =>
-      previous.includes(productId)
-        ? previous.filter((id) => id !== productId)
-        : [...previous, productId]
-    );
-  };
-
-  const removeFavorite = (productId: string) => {
-    setFavoriteProductIds((previous) => previous.filter((id) => id !== productId));
   };
 
   const isFavorite = (productId: string) => favoriteProductIds.includes(productId);
@@ -817,6 +780,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         dismissCartAddition,
         favoriteProductIds,
         favoriteCount,
+        favoritesLoading,
+        favoritesNotice,
         toggleFavorite,
         removeFavorite,
         isFavorite,

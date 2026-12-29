@@ -1,3 +1,4 @@
+import { checkoutBox, savedBox, type PackingBox } from "../../lib/carrier-packing";
 import { AbstractFulfillmentProviderService, MedusaError } from "@medusajs/framework/utils";
 import type {
   CalculatedShippingOptionPrice,
@@ -65,6 +66,7 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
     data: Record<string, unknown>,
     origin: HandoffOrigin,
     packages: CdekPackageManifest,
+    box: PackingBox | undefined,
   ) {
     if (origin.city_code === undefined) {
       throw new MedusaError(MedusaError.Types.INVALID_DATA, "У пункта передачи СДЭК не указан код города.");
@@ -86,7 +88,7 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
       fromCityCode: origin.city_code,
       toCityCode,
       tariffCode: optionId === CDEK_OPTION_COURIER ? CDEK_TARIFF_COURIER : CDEK_TARIFF_PVZ,
-      packages: cdekTariffPackages(packages),
+      packages: cdekTariffPackages(packages, box),
     });
     return { packages, quote };
   }
@@ -127,6 +129,7 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
     if (optionId === CDEK_OPTION_PVZ) {
       const origin = selectHandoffPoint(context.from_location, "cdek");
       const selection = parsePvzSelection(data);
+      const box = checkoutBox();
       const packages = buildCdekCartPackages(context["items"]);
       const points = await this.client.getDeliveryPoints(selection.city_code);
       const point = points.find(
@@ -139,10 +142,11 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
           `PVZ ${selection.cdek_pvz_code} is not available in city ${selection.city_code}`,
         );
       }
-      const { quote } = await this.calculateCarrierQuote(CDEK_OPTION_PVZ, data, origin, packages);
+      const { quote } = await this.calculateCarrierQuote(CDEK_OPTION_PVZ, data, origin, packages, box);
       return {
         handoff_origin: origin,
         validated_packages: packages,
+        ...(box && { packing_box_v1: box }),
         delivery_mode: CDEK_OPTION_PVZ,
         city_code: selection.city_code,
         cdek_pvz_code: point.code,
@@ -167,11 +171,13 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
     if (optionId === CDEK_OPTION_COURIER) {
       const selection = parseCourierSelection(data);
       const origin = selectHandoffPoint(context.from_location, "cdek");
+      const box = checkoutBox();
       const packages = buildCdekCartPackages(context["items"]);
-      const { quote } = await this.calculateCarrierQuote(CDEK_OPTION_COURIER, data, origin, packages);
+      const { quote } = await this.calculateCarrierQuote(CDEK_OPTION_COURIER, data, origin, packages, box);
       return {
         handoff_origin: origin,
         validated_packages: packages,
+        ...(box && { packing_box_v1: box }),
         delivery_mode: CDEK_OPTION_COURIER,
         city_code: selection.city_code,
         delivery_address: selection.delivery_address,
@@ -199,7 +205,7 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
     }
 
     const origin = selectCheckoutHandoff(context.from_location, "cdek", data);
-    await this.calculateCarrierQuote(optionId, data, origin, buildCdekCartPackages(context["items"]));
+    await this.calculateCarrierQuote(optionId, data, origin, buildCdekCartPackages(context["items"]), checkoutBox());
     return {
       calculated_amount: optionId === CDEK_OPTION_PVZ ? this.options.pvzPriceRub : this.options.courierPriceRub,
       is_calculated_price_tax_inclusive: true,
@@ -254,7 +260,8 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
 
     const packages = buildCdekPackages(items, order);
     validateCdekPackages(data, packages);
-    const orderPackages = buildCdekOrderPackages(packages, order);
+    const box = savedBox(data);
+    const orderPackages = buildCdekOrderPackages(packages, order, box);
     if (pvzSelection) {
       const points = await this.client.getDeliveryPoints(pvzSelection.city_code);
       if (!points.some((point) => point.code === pvzSelection.cdek_pvz_code &&
@@ -263,7 +270,7 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
       }
     }
 
-    const { quote } = await this.calculateCarrierQuote(optionId, data, origin, packages);
+    const { quote } = await this.calculateCarrierQuote(optionId, data, origin, packages, box);
     const cdekOrder = await this.client.createOrder({
       orderNumber,
       tariffCode,
@@ -291,14 +298,26 @@ export default class CdekFulfillmentProviderService extends AbstractFulfillmentP
         tariff_code: tariffCode,
         pvz_code: pvzSelection?.cdek_pvz_code,
         validated_packages: packages,
+        ...(box && { packing_box_v1: box }),
       },
       // CDEK's asynchronous entity UUID is not a waybill number or label.
       labels: [],
     };
   }
 
-  async cancelFulfillment(_fulfillment: Record<string, unknown>): Promise<Record<string, unknown>> {
-    throw new UnsupportedCdekCancellationError();
+  async cancelFulfillment(data: Record<string, unknown>): Promise<void> {
+    // Medusa passes fulfillment.data directly, including for workflow compensation.
+    if (data.delivery_mode === "pickup" && data.pickup_store_id && !data.cdek_uuid) return;
+    if (typeof data.cdek_uuid !== "string" ||
+      (data.delivery_mode !== CDEK_OPTION_PVZ && data.delivery_mode !== CDEK_OPTION_COURIER)) {
+      throw new UnsupportedCdekCancellationError();
+    }
+    try {
+      await this.client.cancelOrder(data.cdek_uuid);
+    } catch {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA,
+        "СДЭК не подтвердил отмену. Обновите статус и проверьте отправление в кабинете СДЭК.");
+    }
   }
 
   async createReturnFulfillment(): Promise<CreateFulfillmentResult> {

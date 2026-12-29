@@ -67,11 +67,14 @@ async function accountBody(request: NextRequest): Promise<string> {
 
 export async function GET(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["session", "orders", "addresses"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  if (!["session", "orders", "addresses", "favorites", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
   const token = request.cookies.get(COOKIE)?.value;
+  if (action === "favorites" && !token) return reply({ owner: null, products: [] });
   if (!token) return action === "session" ? sessionReply({ customer: null }) : reply({ message: "Необходимо войти в личный кабинет." }, 401);
   try {
+    if (action === "favorites") return reply(await service.favorites(token));
     if (action === "session") return sessionReply({ customer: await service.customer(token) });
+    if (action === "returns") return reply(await service.returns(token, request.nextUrl.searchParams.get("order_id") || ""));
     const offset = Number(request.nextUrl.searchParams.get("offset") || 0);
     return reply(action === "addresses" ? await service.addresses(token, offset) : await service.orders(token, offset));
   } catch (error) {
@@ -82,10 +85,11 @@ export async function GET(request: NextRequest, context: Context) {
 
 export async function POST(request: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["login", "register", "request-code", "logout", "profile", "cart", "save-address", "remove-address"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  if (!["login", "register", "request-code", "request-reset", "reset", "request-change", "change-email", "logout", "profile", "cart", "save-address", "remove-address", "favorites", "returns"].includes(action)) return reply({ message: "Страница не найдена." }, 404);
+  const codeAction = ["request-code", "request-reset", "reset", "request-change", "change-email"].includes(action);
   const verifiedRegistration = action === "register" && service.emailCodeEnabled;
   if (!isSameOrigin(request)) return reply({ message: "Недопустимый источник запроса." }, 403);
-  if (action === "request-code" && !service.emailCodeEnabled) return reply({ message: "Страница не найдена." }, 404);
+  if (codeAction && !service.emailCodeEnabled) return reply({ message: "Страница не найдена." }, 404);
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return reply({ message: "Ожидается JSON." }, 415);
   try {
     const raw = await accountBody(request);
@@ -93,7 +97,8 @@ export async function POST(request: NextRequest, context: Context) {
     try { body = JSON.parse(raw); } catch { return reply({ message: "Некорректный запрос." }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return reply({ message: "Некорректный запрос." }, 400);
     if (action === "logout") return clearCookie(reply({ success: true }));
-    if (action === "request-code") return reply(await service.requestCode(body, accountClientIp(request)));
+    if (action === "request-code" || action === "request-reset") return reply(await service.requestCode(body, accountClientIp(request), action === "request-reset"));
+    if (action === "reset") return clearCookie(reply(await service.resetPassword(body, accountClientIp(request))));
     if (action === "login" || action === "register") {
       const { token, customer } = action === "login" ? await service.login(body) : await service.register(body, accountClientIp(request));
       const response = reply({ customer });
@@ -105,10 +110,17 @@ export async function POST(request: NextRequest, context: Context) {
       return reply(await service.cart(token, body));
     }
     if (!token) return reply({ message: "Необходимо войти в личный кабинет." }, 401);
+    if (action === "request-change" || action === "change-email") {
+      const confirm = action === "change-email";
+      const result = reply(await service.changeEmail(token, body, accountClientIp(request), confirm));
+      return confirm ? clearCookie(result) : result;
+    }
+    if (action === "favorites") return reply(await service.favorites(token, body));
+    if (action === "returns") return reply(await service.returns(token, typeof body.order_id === "string" ? body.order_id : "", body));
     if (action === "save-address") return reply(await service.saveAddress(token, body));
     if (action === "remove-address") return reply(await service.removeAddress(token, body));
     return reply({ customer: await service.profile(token, body) });
   } catch (error) {
-    return action !== "request-code" && !verifiedRegistration && error instanceof AccountError && error.status === 401 ? clearCookie(failure(error)) : failure(error);
+    return !codeAction && !verifiedRegistration && error instanceof AccountError && error.status === 401 ? clearCookie(failure(error)) : failure(error);
   }
 }

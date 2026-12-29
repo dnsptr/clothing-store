@@ -1,3 +1,4 @@
+import { packUnits, type PackingBox } from "../../../lib/carrier-packing";
 import { createHash } from "node:crypto";
 
 import type { YandexDeliveryProviderOptions } from "../config";
@@ -45,7 +46,9 @@ export type YandexPlace = {
 export type YandexPricingParams = {
   readonly sourceStationId: string;
   readonly destinationStationId: string;
+  // Individually measured units before optional consolidation.
   readonly places: readonly YandexPlace[];
+  readonly box?: PackingBox;
   readonly assessedPriceRub: number;
 };
 
@@ -71,7 +74,9 @@ export type YandexOfferCreateParams = {
     readonly groupId: string;
     readonly unitIndex: number;
   }>;
+  // Individually measured units before optional consolidation.
   readonly places: readonly YandexPlace[];
+  readonly box?: PackingBox;
   readonly assessedPriceRub: number;
 };
 export class YandexDeliveryApiError extends Error {
@@ -100,21 +105,25 @@ function parseUpstream<T>(
 
 export type YandexDetectedLocation = { readonly geo_id: number; readonly address: string };
 
-function physicalDims(place: YandexPlace) {
-  return {
-    weight_gross: place.weightGrossGrams,
-    dx: place.dxCm,
-    dy: place.dyCm,
-    dz: place.dzCm,
-  };
+export function packedYandex(places: readonly YandexPlace[], box?: PackingBox) {
+  const ordered = box ? [...places].sort((a, b) => a.groupId === b.groupId
+    ? a.unitIndex - b.unitIndex : a.groupId < b.groupId ? -1 : 1) : places;
+  return packUnits(ordered, place => ({
+    weight: place.weightGrossGrams, length: place.dxCm, width: place.dyCm, height: place.dzCm,
+  }), box);
 }
 
-function validatedPlaces(places: readonly YandexPlace[]) {
+function physicalDims({ dimensions }: ReturnType<typeof packedYandex>[number]) {
+  const { weight, length, width, height } = dimensions;
+  return { weight_gross: weight, dx: length, dy: width, dz: height };
+}
+
+function validatedPlaces(places: readonly YandexPlace[], box?: PackingBox) {
   if (!Array.isArray(places) || places.length < 1 || places.length > 100) {
     throw new YandexDeliveryApiError("Measured places are required");
   }
   const identities = new Map<string, YandexPlace>();
-  let totalWeight = 0;
+
   for (const place of places) {
     if (!place || typeof place.groupId !== "string" || !/^[a-f0-9]{64}$/u.test(place.groupId) ||
       !Number.isInteger(place.unitIndex) ||
@@ -129,10 +138,11 @@ function validatedPlaces(places: readonly YandexPlace[]) {
     const key = JSON.stringify([place.groupId, place.unitIndex]);
     if (identities.has(key)) throw new YandexDeliveryApiError("Duplicate measured place");
     identities.set(key, place);
-    totalWeight += place.weightGrossGrams;
   }
+  const parcels = packedYandex(places, box);
+  const totalWeight = parcels.reduce((sum, parcel) => sum + parcel.dimensions.weight, 0);
   if (totalWeight > 200_000) throw new YandexDeliveryApiError("Order weight exceeds PVZ limit");
-  return { identities, totalWeight };
+  return { identities, totalWeight, parcels };
 }
 
 function placeBarcode(orderId: string, place: Pick<YandexPlace, "groupId" | "unitIndex">) {
@@ -233,7 +243,7 @@ export class YandexDeliveryClient {
   async calculatePricing(params: YandexPricingParams): Promise<YandexPricingResult> {
     this.validateSourceStation(params.sourceStationId);
     const { places, assessedPriceRub } = params;
-    const { totalWeight } = validatedPlaces(places);
+    const { totalWeight, parcels } = validatedPlaces(places, params.box);
     if (!Number.isFinite(assessedPriceRub) || assessedPriceRub <= 0 || assessedPriceRub > 100_000_000) {
       throw new YandexDeliveryApiError("Assessed price is required");
     }
@@ -247,7 +257,7 @@ export class YandexDeliveryClient {
         payment_method: "already_paid",
         total_weight: totalWeight,
         total_assessed_price: Math.round(assessedPriceRub * 100),
-        places: places.map((place) => ({ physical_dims: physicalDims(place) })),
+        places: parcels.map(parcel => ({ physical_dims: physicalDims(parcel) })),
       }),
     });
     return parseUpstream(pricingCalculatorResponseSchema, response, "pricing calculator");
@@ -263,16 +273,18 @@ export class YandexDeliveryClient {
       .digest("base64url");
     const operatorRequestId = `req-pvz-${orderDigest}`;
 
-    const { identities } = validatedPlaces(params.places);
+    const { identities, parcels } = validatedPlaces(params.places, params.box);
     if (!Array.isArray(params.items) || params.items.length !== identities.size) {
-      throw new YandexDeliveryApiError("Every place must contain one item");
+      throw new YandexDeliveryApiError("Each measured unit must match one item");
     }
+    const byUnit = new Map<string, YandexOfferCreateParams["items"][number]>();
     let assessedPrice = 0;
     for (const item of params.items) {
       const key = JSON.stringify([item.groupId, item.unitIndex]);
       if (!identities.delete(key) || !Number.isFinite(item.unitPrice) || item.unitPrice < 0) {
         throw new YandexDeliveryApiError("Invalid item place or price");
       }
+      byUnit.set(key, item);
       assessedPrice += item.unitPrice;
     }
     if (!Number.isFinite(params.assessedPriceRub) || params.assessedPriceRub <= 0 ||
@@ -280,8 +292,25 @@ export class YandexDeliveryClient {
       Math.round(assessedPrice * 100) !== Math.round(params.assessedPriceRub * 100)) {
       throw new YandexDeliveryApiError("Assessed item price differs from order");
     }
-    const placesByIdentity = new Map(params.places.map((place) =>
-      [JSON.stringify([place.groupId, place.unitIndex]), place]));
+    const shipment = parcels.map(parcel => {
+      const barcode = placeBarcode(params.orderId, parcel.units[0]);
+      const rows = new Map<string, { count: number; name: string; article: string; place_barcode: string;
+        billing_details: { unit_price: number; assessed_unit_price: number };
+        physical_dims: { dx: number; dy: number; dz: number } }>();
+      for (const unit of parcel.units) {
+        const item = byUnit.get(JSON.stringify([unit.groupId, unit.unitIndex]))!;
+        const price = Math.round(item.unitPrice * 100);
+        const key = JSON.stringify([unit.groupId, item.article, item.title, price, unit.dxCm, unit.dyCm, unit.dzCm]);
+        const existing = rows.get(key);
+        if (existing) existing.count++;
+        else rows.set(key, {
+          count: 1, name: item.title, article: item.article, place_barcode: barcode,
+          billing_details: { unit_price: price, assessed_unit_price: price },
+          physical_dims: { dx: unit.dxCm, dy: unit.dyCm, dz: unit.dzCm },
+        });
+      }
+      return { place: { physical_dims: physicalDims(parcel), barcode }, items: [...rows.values()] };
+    });
 
     const response = await this.request("/offers/create", {
       method: "POST",
@@ -311,24 +340,8 @@ export class YandexDeliveryClient {
           payment_method: "already_paid",
           delivery_cost: 0,
         },
-        places: params.places.map((place) => ({
-          physical_dims: physicalDims(place),
-          barcode: placeBarcode(params.orderId, place),
-        })),
-        items: params.items.map((item) => {
-          const place = placesByIdentity.get(JSON.stringify([item.groupId, item.unitIndex]))!;
-          return {
-            count: 1,
-            name: item.title,
-            article: item.article,
-            place_barcode: placeBarcode(params.orderId, item),
-            billing_details: {
-              unit_price: Math.round(item.unitPrice * 100),
-              assessed_unit_price: Math.round(item.unitPrice * 100),
-            },
-            physical_dims: { dx: place.dxCm, dy: place.dyCm, dz: place.dzCm },
-          };
-        }),
+        places: shipment.map(parcel => parcel.place),
+        items: shipment.flatMap(parcel => parcel.items),
         last_mile_policy: "self_pickup",
       }),
     });
@@ -360,11 +373,13 @@ export class YandexDeliveryClient {
   /**
    * Retrieves request tracking information.
    */
-  async getRequestInfo(requestId: string): Promise<{ requestId: string; status: string }> {
+  async getRequestInfo(requestId: string): Promise<{ requestId: string; status: string; trackingUrl?: string; timestamp?: number }> {
     const response = await this.request(`/request/info?request_id=${encodeURIComponent(requestId)}`, {
       method: "GET",
     });
-    return parseUpstream(requestInfoResponseSchema, response, "request info");
+    const info = parseUpstream(requestInfoResponseSchema, response, "request info");
+    if (info.requestId !== requestId) throw new YandexDeliveryApiError("Yandex returned a different shipment");
+    return info;
   }
 
   /**
@@ -376,8 +391,10 @@ export class YandexDeliveryClient {
       body: JSON.stringify({ request_id: requestId }),
     });
     const result = parseUpstream(cancellationResponseSchema, response, "request cancel");
-    if (result.status === "ERROR" || (result.status !== "SUCCESS" && result.reason !== "already_cancelled")) {
-      throw new YandexDeliveryApiError(`Yandex Delivery cancellation ${result.status.toLowerCase()}`);
+    if (result.status === "SUCCESS") return;
+    if (result.status === "CREATED" || result.reason === "already_cancelled") {
+      if ((await this.getRequestInfo(requestId)).status === "CANCELLED") return;
     }
+    throw new YandexDeliveryApiError(`Yandex Delivery cancellation ${result.status.toLowerCase()}`);
   }
 }

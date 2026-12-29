@@ -75,15 +75,27 @@ export const orderResponseSchema = z.object({
   }).passthrough()).min(1).max(100),
 }).passthrough();
 
+export const shipmentIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
+const historySchema = z.array(z.object({
+  code: identifierSchema,
+  name: textSchema.optional(),
+  date_time: textSchema.refine((value) => Number.isFinite(Date.parse(value))),
+})).min(1).max(500);
+
+export const waybillSchema = z.object({
+  entity: z.object({
+    uuid: shipmentIdSchema,
+    orders: z.array(z.object({ order_uuid: shipmentIdSchema })).length(1),
+    statuses: historySchema,
+  }),
+});
+
 export const orderDetailsSchema = z.object({
+  requests: z.array(z.object({ type: identifierSchema, state: identifierSchema })).optional(),
   entity: z.object({
     uuid: identifierSchema,
     cdek_number: identifierSchema.optional(),
-    statuses: z.array(z.object({
-      code: identifierSchema,
-      name: textSchema,
-      date_time: textSchema,
-    }).passthrough()).min(1).max(100),
+    statuses: historySchema,
   }).passthrough(),
 }).passthrough();
 
@@ -108,12 +120,12 @@ const orderItemSchema = z.object({
   // CDEK MoneyDto: prepaid payment is zero, so VAT does not apply.
   payment: z.object({ value: z.literal(0) }).strict(),
   weight: packageWeightSchema,
-  amount: z.literal(1),
+  amount: z.number().int().positive().max(100),
   cost: z.number().finite().nonnegative().max(50_000_000),
 }).strict();
 const orderPackageSchema = packageDataSchema.extend({
   number: z.string().trim().min(1).max(30),
-  items: z.array(orderItemSchema).length(1),
+  items: z.array(orderItemSchema).min(1).max(100),
 }).refine(
   ({ length, width, height }) => length + width + height <= 150,
   "CDEK package dimensions exceed the supported limit",
@@ -146,8 +158,14 @@ export const createOrderInputSchema = z.object({
       path: ["deliveryPoint"],
     });
   }
+  let units = 0;
   const numbers: Record<string, true> = Object.create(null);
   order.packages.forEach((place, index) => {
+    const contentsWeight = place.items.reduce((sum, item) => sum + item.weight * item.amount, 0);
+    units += place.items.reduce((sum, item) => sum + item.amount, 0);
+    if (contentsWeight > place.weight || units > 100) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid package contents", path: ["packages", index, "items"] });
+    }
     if (numbers[place.number]) {
       context.addIssue({ code: z.ZodIssueCode.custom, message: "Duplicate package number", path: ["packages", index, "number"] });
     }

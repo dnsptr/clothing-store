@@ -27,6 +27,18 @@ function service(responses, settings = env) {
   return {api,calls};
 }
 
+test('returns use the session and only forward the selected items, reason and method',async()=>{
+  const {api,calls}=service([{body:{available:[],cases:[]}},{body:{request:{id:'rma_1'}}},{status:409,body:{}}]);
+  await assert.rejects(api.returns('token','order_1&override=true'),e=>e.status===404);
+  await api.returns('token','order_1');
+  const input={key:'once',method:'store',items:[{id:'item_1',quantity:1,reason:'fit',price:1}],customer_id:'other',status:'refunded'};
+  await api.returns('token','order_1',input);
+  assert.equal(calls[0].url,'https://api.test/store/customer-returns?order_id=order_1');
+  assert.equal(calls[1].options.headers.Authorization,'Bearer token');
+  assert.deepEqual(JSON.parse(calls[1].options.body),{order_id:'order_1',key:'once',method:'store',items:[{id:'item_1',quantity:1,reason:'fit'}]});
+  await assert.rejects(api.returns('token','order_1',input),e=>e.status===409);
+});
+
 test('registration validates consent, matching passwords and name before contacting Medusa',async()=>{
   for(const input of [{...signup,consent:false},{...signup,password_confirmation:'different'},{...signup,password:'short',password_confirmation:'short'},{...signup,first_name:''}]) {
     const {api,calls}=service([]);
@@ -60,6 +72,35 @@ test('profile updates cannot replace email, customer id or internal metadata',as
   await api.profile('token',{first_name:' Ирина ',last_name:'Петрова',phone:'+7 (999) 123-45-67',email:'attacker@example.com',customer_id:'other',metadata:{admin:true}});
   assert.deepEqual(JSON.parse(calls[0].options.body),{first_name:'Ирина',last_name:'Петрова',phone:'+7 (999) 123-45-67'});
 });
+test('tracking hides cancelled links, keeps checked time and whitelists pickup fields', () => {
+  const cancelled = shared.parseShipment({ carrier: 'yandex', stage: 'cancelled', status: 'Отменено',
+    url: 'https://dostavka.yandex.ru/route/test-id', checked_at: '2026-01-01T10:00:00Z' });
+  assert.equal(cancelled.url, undefined);
+  assert.equal(cancelled.checked_at, '2026-01-01T10:00:00Z');
+  const pickup = shared.parseShipment({ carrier: 'pickup', status: 'Готов к самовывозу', stage: 'ready',
+    store: 'ТЦ «Водный»', phone: 'secret', number: '123', url: 'https://example.test' });
+  assert.deepEqual(JSON.parse(JSON.stringify(pickup)), { carrier: 'pickup', store: 'ТЦ «Водный»', stage: 'ready', status: 'Готов к самовывозу' });
+  assert.equal(shared.parseShipment({ carrier: 'custom', status: 'test' }), null);
+});
+
+test('shipment tracking uses the customer session and exposes only public fields for listed orders', async () => {
+  const order = { id: 'order_1', display_id: 1, total: 999, created_at: '2026-11-07T00:00:00Z' };
+  const { api, calls } = service([{ body: { orders: [order], count: 1 } }, { body: { shipments: [
+    { order_id: order.id, carrier: 'cdek', status: 'В пути', number: '123456789', data: { private: true } },
+    { order_id: order.id, carrier: 'yandex', status: 'В пути', url: 'https://dostavka.yandex.ru/route/test-id' },
+    { order_id: order.id, carrier: 'yandex', status: 'Принято', url: 'https://dostavka.yandex.ru.example.org/route/test', number: '123' },
+    { order_id: 'order_2', carrier: 'cdek', status: 'В пути', number: '456' },
+  ] } }]);
+  const result = await api.orders('customer-token', 0);
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer customer-token');
+  assert.equal(calls[1].url, 'https://api.test/store/customer-shipments?ids=order_1');
+  assert.deepEqual(JSON.parse(JSON.stringify(result.orders[0].shipments)), [
+    { carrier: 'cdek', status: 'В пути', number: '123456789' },
+    { carrier: 'yandex', status: 'В пути', url: 'https://dostavka.yandex.ru/route/test-id' },
+    { carrier: 'yandex', status: 'Принято' },
+  ]);
+});
+
 test('orders are requested through the authenticated customer endpoint, without caller-provided customer filters',async()=>{
   const {api,calls}=service([{body:{orders:[{id:'order_1',display_id:1,created_at:'2026-11-07T00:00:00Z',total:1990,currency_code:'rub',status:'pending',metadata:{private:true},items:[]}],count:1}}]);
   const result=await api.orders('customer-token',0);assert.equal(result.orders[0].metadata,undefined);
@@ -168,6 +209,30 @@ function routes(overrides={},environment={}) {
 }
 const ctx=action=>({params:Promise.resolve({action})});
 function post(action,options={}) {return new NextRequest(options.url ?? `https://shop.test/api/account/${action}`,{method:'POST',headers:{host:'shop.test',origin:'https://shop.test','content-type':'application/json',...options.headers},body:JSON.stringify(options.body??{})});}
+
+test('favorites use only the authenticated session and forward bounded changes', async () => {
+  const saved = {owner:'cus_a',products:['1351','1856-1']};
+  const {api,calls}=service([{body:{...saved,metadata:{private:true}}},{body:saved}]);
+  const handler=routes({favorites:api.favorites});
+  const headers={cookie:'mm_customer_session=customer-token'};
+  const read=async headers=>handler.GET(new NextRequest('https://shop.test/api/account/favorites',{headers}),ctx('favorites'));
+  const guest=await read({});
+  assert.deepEqual(await guest.json(),{owner:null,products:[]});
+  assert.equal((await handler.POST(post('favorites'),ctx('favorites'))).status,401);
+  const response=await read(headers);
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(await response.json(),saved);
+  const body={owner:'cus_a',add:['1856-1'],remove:[]};
+  const update=await handler.POST(post('favorites',{headers,body:{...body,customer_id:'other'}}),ctx('favorites'));
+  assert.deepEqual(await update.json(),saved);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].options.headers.Authorization,'Bearer customer-token');
+  assert.deepEqual(JSON.parse(calls[1].options.body),body);
+  assert.equal((await handler.POST(post('favorites',{headers:{...headers,origin:'https://other.test'},body}),ctx('favorites'))).status,403);
+  await assert.rejects(api.favorites('token',{...body,add:Array(31).fill('1351')}),e=>e.status===400);
+  await assert.rejects(api.favorites('token',{...body,remove:['../unsafe']}),e=>e.status===400);
+  assert.equal(calls.length,2);
+});
 
 test('address list, edits and deletion use the authenticated customer resource and strip internal fields', async () => {
   const { api, calls } = service([
@@ -505,4 +570,57 @@ test('creation rejects absent or malformed upstream capabilities instead of retu
     const { api } = service([{ body: { cart: { id: 'cart_1' }, cart_access_token: capability } }]);
     await assert.rejects(api.cart(undefined, {}), error => error.status === 502);
   }
+});
+
+test('password reset is same-origin, opt-in and clears the local cookie only on success', async()=>{
+  const {api,calls}=service([{body:{ok:true}},{status:400,body:{message:'private'}},{body:{ok:true,token:'private'}}],otpEnv);
+  const handler=routes(api);
+  const send=(action,body,headers={})=>handler.POST(post(action,{body,headers}),ctx(action));
+  for (const action of ['request-reset','reset']) {
+    assert.equal((await routes().POST(post(action),ctx(action))).status,404);
+    assert.equal((await send(action,otpInput,{origin:'https://other.test'})).status,403);
+  }
+  for (const invalid of [{code:''},{code:'12345'},{password_confirmation:'mismatch'},{password:'tiny',password_confirmation:'tiny'}]) {
+    assert.equal((await send('reset',{...otpInput,...invalid})).status,400);
+  }
+  assert.equal(calls.length,0);
+  const email=otpInput.email.trim().toLowerCase();
+  const requested=await send('request-reset',otpInput);
+  assert.deepEqual(await requested.json(),{ok:true});
+  assert.equal(requested.headers.get('set-cookie'),null);
+  const input={email,code:otpInput.code,password:otpInput.password};
+  const failed=await send('reset',{...input,password_confirmation:input.password});
+  assert.equal(failed.status,400);
+  assert.equal((await failed.json()).message,'Неверный или просроченный код.');
+  assert.equal(failed.headers.get('set-cookie'),null);
+  const done=await send('reset',{...otpInput,customer_id:'injected'});
+  assert.deepEqual(await done.json(),{ok:true});
+  assert.match(done.headers.get('set-cookie'),/Max-Age=0/);
+  assert.deepEqual(calls.map(c=>JSON.parse(c.options.body)),[{email},input,input]);
+  for(const {url,options} of calls) {
+    assert.ok(url.endsWith('/store/account-email/reset'));
+    assert.equal(options.headers.Authorization,'Bearer '+otpEnv.ACCOUNT_EMAIL_CODE_SECRET);
+    assert.equal(options.redirect,'error');
+  }
+});
+
+test('changing email binds the code to the logged-in owner and signs out only after success',async()=>{
+  const {api,calls}=service([{body:{customer}},{body:{ok:true}},{body:{customer}},{body:{ok:true}}],otpEnv);
+  const routesApi=routes(api);
+  const headers={cookie:'mm_customer_session=customer-token'};
+  const body={current:'forged@example.test',customer_id:'other',email:'New@Example.test',code:'001245',password:'password'};
+  const send=(action,h)=>routesApi.POST(post(action,{headers:h,body}),ctx(action));
+  assert.equal((await send('request-change',{})).status,401);
+  assert.equal((await send('change-email',{...headers,origin:'https://elsewhere.test'})).status,403);
+  const request=await send('request-change',headers);
+  assert.equal(request.status,200);
+  assert.equal(request.headers.get('set-cookie'),null);
+  const confirm=await send('change-email',headers);
+  assert.equal(confirm.status,200);
+  assert.match(confirm.headers.get('set-cookie'),/Max-Age=0/);
+  const safe={current:customer.email,customer_id:customer.id,email:'new@example.test'};
+  assert.deepEqual(JSON.parse(calls[1].options.body),safe);
+  assert.deepEqual(JSON.parse(calls[3].options.body),{...safe,code:body.code,password:body.password});
+  assert.equal(calls[0].options.headers.Authorization,'Bearer customer-token');
+  assert.equal(calls[1].options.headers.Authorization,'Bearer '+emailSecret);
 });

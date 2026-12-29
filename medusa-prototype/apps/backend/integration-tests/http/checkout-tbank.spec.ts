@@ -1,3 +1,6 @@
+import { requiredField } from "./required-field";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import { ContainerRegistrationKeys, generateJwtToken, Modules, ProductStatus } from "@medusajs/framework/utils";
@@ -189,7 +192,7 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
         const { data: [stockLocation] } = await query.graph({ entity: "stock_location", fields: ["id"] });
         const inventory = container.resolve<IInventoryService>(Modules.INVENTORY);
         await inventory.createInventoryLevels({
-          inventory_item_id: storedProduct.variants[0].inventory_items[0].inventory_item_id,
+          inventory_item_id: requiredField(storedProduct.variants[0].inventory_items?.[0]?.inventory_item_id, "variant inventory item"),
           location_id: stockLocation.id, stocked_quantity: 1,
         });
 
@@ -273,15 +276,24 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
             { headers, validateStatus: () => true },
           );
           expect(freePayment.status).toBe(400);
+          for (const [acceptance, status] of [[undefined, 400], [{ offer: true, privacy: true, publication: "old" }, 409]] as const) {
+            const denied = await api.post(`/store/payment-collections/${paymentCollectionId}/payment-sessions`,
+              { provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100, acceptance } },
+              { headers, validateStatus: () => true });
+            expect(denied.status).toBe(status);
+          }
           const initiated = await api.post(
             `/store/payment-collections/${paymentCollectionId}/payment-sessions`,
-            { provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100 } },
+            { provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100, acceptance: { offer: true, privacy: true, publication: "bundled-20261229" } } },
             { headers },
           );
           const session = initiated.data.payment_collection.payment_sessions.find(
             (item: { provider_id: string }) => item.provider_id === "pp_tbank_tbank",
           );
           expect(session.data.paymentUrl).toBe("https://rest-api-test.tinkoff.ru/offline-checkout");
+          const accepted = await container.resolve(ContainerRegistrationKeys.PG_CONNECTION)("checkout_acceptance")
+            .where({ cart_id: cartId, collection_id: paymentCollectionId });
+          expect(accepted).toMatchObject([{ offer_accepted: true, privacy_acknowledged: true, publication_id: "bundled-20261229" }]);
           const changedRecipient = await api.post(`/store/carts/${cartId}`, { email: "changed@example.test" }, {
             headers, validateStatus: () => true,
           });
@@ -317,6 +329,9 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
           expect(premature.status).toBe(409);
           const pendingStatus = await api.get(`/store/payment-status/${cartId}`, { headers });
           expect(pendingStatus.data).toEqual({ payment: "pending", order: "pending" });
+          const purchase = (access: Record<string, string>) => api.post("/store/order-purchase", { cart_id: cartId },
+            { headers: access, validateStatus: () => true });
+          expect((await purchase(headers)).status).toBe(404);
           const { data: prematureOrders } = await query.graph({
             entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId },
           });
@@ -334,7 +349,7 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
           await api.post(`/store/carts/${competingId}/shipping-methods`, { option_id: shippingOption.id }, { headers: competingHeaders });
           const competingCollection = await api.post("/store/payment-collections", { cart_id: competingId }, { headers: competingHeaders });
           const competingInit = await api.post(`/store/payment-collections/${competingCollection.data.payment_collection.id}/payment-sessions`, {
-            provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100 },
+            provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100, acceptance: { offer: true, privacy: true, publication: "bundled-20261229" } },
           }, { headers: competingHeaders, validateStatus: () => true });
           expect(competingInit.status).toBeGreaterThanOrEqual(400);
           expect(competingInit.status).toBeLessThan(500);
@@ -382,13 +397,26 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
           expect(attempts[0].expected_amount_kopecks).toBe(amountKopecks);
           expect(orders).toHaveLength(1);
           expect((await holdStore.findPaymentHold(session.id))?.state).toBe("consumed");
+          // Project one hour forward without changing the order or creating a fiscal event.
+          const monitor = readFileSync(resolve(__dirname, "../../../../scripts/store-health.sql"), "utf8");
+          const database = container.resolve(ContainerRegistrationKeys.PG_CONNECTION);
+          const snapshot = await database.raw(monitor.replaceAll("now()", "(now() + interval '1 hour')"));
+          expect(snapshot.rows[0].json_build_object).toMatchObject({ order_missing: 0, receipt_missing: 1 });
           expect(payments).toHaveLength(1);
           expect(payments[0].captured_at).toBeTruthy();
           expect(status.data).toEqual({ payment: "confirmed", order: "ready" });
+          const sale = await purchase(headers);
+          expect(sale.status).toBe(200);
+          expect(sale.data).toEqual({ purchase: {
+            id: expect.stringMatching(/^mm-\d+$/), revenue: amountKopecks / 100,
+            products: [{ id: product.id, quantity: 1, price: (amountKopecks - 35000) / 100 }],
+          } });
+          expect((await purchase(headers)).data).toEqual(sale.data);
           const otherCart = await api.post("/store/carts", { region_id: region.id }, {
             headers: { "x-publishable-api-key": key.token },
           });
           const foreignHeaders = { "x-publishable-api-key": key.token, "x-cart-access-token": otherCart.data.cart_access_token };
+          expect((await purchase(foreignHeaders)).status).toBe(404);
           for (const path of [`/store/orders/${orders[0].order_id}`, `/store/payment-status/${cartId}`]) {
             const denied = await api.get(path, { headers: foreignHeaders, validateStatus: () => true });
             expect(denied.status).toBe(404);
@@ -403,9 +431,12 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
             entity: "order", fields: ["id", "display_id", "currency_code", "email", "shipping_address.*",
               "items.*", "items.variant.*"], filters: { id: orders[0].order_id },
           });
-          const carrierItems = carrierOrder.items.map((item: { id: string; quantity: number }) => ({
-            line_item_id: item.id, quantity: item.quantity,
-          }));
+          const carrierItems = requiredField(carrierOrder.items, "order items").map((row) => {
+            const item = requiredField(row, "carrier item");
+            return {
+              line_item_id: item.id, quantity: item.quantity,
+            };
+          });
           const cdekPackages = buildCdekPackages(carrierItems, carrierOrder);
           validateCdekPackages({ validated_packages: cdekManifest }, cdekPackages);
           expect(cdekPackages).toEqual(cdekManifest);
@@ -444,7 +475,7 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
             filters: { id: orders[0].order_id },
           });
           expect(fulfilledOrders[0].fulfillments).toHaveLength(1);
-          expect(fulfilledOrders[0].fulfillments[0].items[0].quantity).toBe(1);
+          expect(fulfilledOrders[0].fulfillments?.[0]?.items?.[0]?.quantity).toBe(1);
           const deniedSession = await api.post(`/store/payment-collections/${paymentCollectionId}/payment-sessions`, {
             provider_id: "pp_tbank_tbank",
           }, { headers: foreignHeaders, validateStatus: () => true });

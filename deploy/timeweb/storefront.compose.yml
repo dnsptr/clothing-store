@@ -11,6 +11,9 @@ services:
     pids_limit: 180
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    env_file:
+      - path: ./.env.account
+        required: false
     environment:
       TRUST_STOREFRONT_CADDY: "1"
       NEXT_PUBLIC_SITE_URL: https://mariomikke.ru

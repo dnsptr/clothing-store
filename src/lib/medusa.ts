@@ -920,8 +920,9 @@ export interface MedusaProductsPage {
 export async function fetchMedusaProducts(
   params: FetchMedusaProductsParams,
   signal?: AbortSignal,
+  revalidate?: number,
 ): Promise<MedusaProductsPage> {
-  const regionId = await getRussianRegionId(signal);
+  const regionId = await getRussianRegionId(signal, revalidate);
   const query = new URLSearchParams({
     limit: String(params.limit),
     offset: String(params.offset),
@@ -935,6 +936,7 @@ export async function fetchMedusaProducts(
 
   const response = await medusaRequest(`/store/products?${query.toString()}`, {
     signal,
+    revalidate,
     parse: parseProductsResponse,
   });
 
@@ -1167,7 +1169,9 @@ export async function assertMedusaCheckoutStock(cartId: string): Promise<void> {
  * доходить нечему, но если UI-гейт когда-нибудь обойдут, отказ произойдёт
  * здесь, а не в виде неоплаченного заказа в админке.
  */
-export async function initializeMedusaPaymentSession(paymentCollectionId: string, cartId: string, expectedTotal: number) {
+export type CheckoutAcceptance = { offer: boolean; privacy: boolean; publication: string };
+
+export async function initializeMedusaPaymentSession(paymentCollectionId: string, cartId: string, expectedTotal: number, acceptance: CheckoutAcceptance) {
   if (!isCheckoutEnabled) {
     throw new Error(
       "Оплата не настроена: NEXT_PUBLIC_MEDUSA_PAYMENT_PROVIDER_ID не задан " +
@@ -1179,7 +1183,7 @@ export async function initializeMedusaPaymentSession(paymentCollectionId: string
   const response = await medusaRequest(endpoint, {
     method: "POST",
     cartId,
-    body: { provider_id: medusaPaymentProviderId, data: { expected_total: expectedTotal } },
+    body: { provider_id: medusaPaymentProviderId, data: { expected_total: expectedTotal, acceptance } },
     parse: parseInitializedPaymentCollectionResponse,
   });
   const session = response.payment_collection.payment_sessions?.find(
@@ -1208,6 +1212,20 @@ export type MedusaPaymentStatus =
   | { readonly payment: "pending"; readonly order: "pending" }
   | { readonly payment: "failed"; readonly order: "pending" }
   | { readonly payment: "confirmed"; readonly order: "pending" | "ready" };
+
+export async function getPaymentReturnStatus(token: string, signal: AbortSignal): Promise<MedusaPaymentStatus | null> {
+  try {
+    return await medusaRequest("/store/payment-return", {
+      method: "POST",
+      body: { token },
+      signal,
+      parse: parsePaymentStatusResponse,
+    });
+  } catch (error) {
+    if (error instanceof MedusaRequestError && error.status === 404) return null;
+    throw error;
+  }
+}
 
 export async function getMedusaPaymentStatus(
   cartId: string,

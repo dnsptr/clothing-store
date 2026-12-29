@@ -12,6 +12,7 @@ import { Modules } from "@medusajs/framework/utils";
 
 import { buildOrderEmail, extractEmailAddress, type OrderForEmail } from "../lib/order-email";
 import { buildNewOrderMessage, orderNumber } from "../lib/order-message";
+import { trackingUrl } from "../lib/order-tracking-link";
 
 const STAFF_CHANNEL = "telegram";
 const CUSTOMER_CHANNEL = "email";
@@ -149,6 +150,7 @@ export default async function orderPlacedHandler({
       // покупателей в никуда.
       email: extractEmailAddress(process.env.SMTP_FROM),
       url: process.env.STOREFRONT_URL,
+      trackingUrl: trackingUrl(orderId),
     });
 
     await notificationService.createNotifications({

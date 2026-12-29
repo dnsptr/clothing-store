@@ -21,7 +21,8 @@ async function fillCheckout(page: Parameters<typeof seedCart>[0]): Promise<void>
   await page.locator('input[name="city"]').fill("Москва");
   await page.locator('input[name="zip"]').fill("123456");
   await page.locator('input[name="address"]').fill("ул. Тверская, д. 1");
-  await page.getByRole("checkbox").check();
+  await page.getByRole("checkbox", { name: /публичной оферты/ }).check();
+  await page.getByRole("checkbox", { name: /политикой обработки/ }).check();
 }
 
 async function paymentObservations(request: Parameters<typeof resetFixture>[0]) {
@@ -55,6 +56,23 @@ test.describe("Payment-session replay safety", () => {
     await configureScenario(request, "valid");
   });
 
+  test("shipping retry preserves typed information and clears the failed state", async ({ page }) => {
+    await seedCart(page, RETRY_CART_ID, [SAMPLE_CART_ITEM]);
+    let failed = true;
+    await page.route("**/store/shipping-options*", route => failed
+      ? route.fulfill({ status: 503, json: { message: "private" } }) : route.continue());
+    await page.goto(`${APP_URL}/checkout`);
+    const retry = page.getByRole("button", { name: "Попробовать ещё раз" });
+    await expect(retry).toBeVisible();
+    await expect(page.getByText("Загружаем доступные способы доставки…")).toHaveCount(0);
+    const input = page.locator('input[name="firstName"]');
+    await input.fill("Анна");
+    failed = false;
+    await retry.click();
+    await expect(page.getByRole("tablist", { name: "Способ доставки" })).toBeVisible();
+    await expect(input).toHaveValue("Анна");
+  });
+
   test("lost payment-session response is replayed in another tab without another provider initialization", async ({
     context,
     page,
@@ -72,7 +90,7 @@ test.describe("Payment-session replay safety", () => {
 
     // When: the first tab receives the network failure and the shopper retries in another tab.
     await page.getByRole("button", { name: "Подтвердить заказ" }).click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.locator("form").getByRole("alert")).toBeVisible();
 
     const retryPage = await context.newPage();
     await retryPage.route(APPROVED_BANK_ROUTE, (route) => route.fulfill({ status: 200, body: "Bank form" }));

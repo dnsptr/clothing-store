@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
-export const BANK_PAYMENT_URL = "https://securepay.tinkoff.ru/payment/payses_baseline";
+export const BANK_PAYMENT_URL = "https://pay.linksecurepayment.com/payment/payses_baseline";
 export const DEFAULT_FIXTURE_URL = "http://127.0.0.1:4174";
 
 export const FIXTURE_CART_ACCESS_TOKEN = "a".repeat(64);
@@ -77,7 +77,7 @@ const PRODUCT = {
   title: "Baseline coat",
   handle: "mario-mikke-baseline-coat",
   metadata: { frontend_id: "baseline-coat", colors: [{ name: "Black", hex: "#111111" }] },
-  images: [],
+  images: [{ url: "/products/1/1-1.jpg" }],
   categories: [{ name: "Outerwear", handle: "outerwear" }],
   options: [{ id: "option_size", title: "Размер", values: [{ value: "M" }] }],
   variants: [{
@@ -306,6 +306,14 @@ export async function startStoreApiFixture(port: number): Promise<StoreApiFixtur
       return;
     }
 
+    if (method === "GET" && /^\/store\/carts\/[^/]+\/stock-availability$/.test(requestUrl.pathname)) {
+      if (request.headers["x-cart-access-token"] !== FIXTURE_CART_ACCESS_TOKEN) {
+        sendJson(response, 404, { error: "cart_not_found" });
+        return;
+      }
+      sendJson(response, 200, { state: paymentSessions.length ? "existing_attempt" : "available" });
+      return;
+    }
     if (
       requestUrl.pathname.startsWith("/store/carts/") &&
       !requestUrl.pathname.includes("/shipping-methods") &&
@@ -325,11 +333,21 @@ export async function startStoreApiFixture(port: number): Promise<StoreApiFixtur
       sendJson(response, 200, { cart: { ...CART, id } });
       return;
     }
+    if (requestUrl.pathname === "/store/content/site") {
+      sendJson(response, 200, { content: null, publicationId: null });
+      return;
+    }
     if (requestUrl.pathname === "/store/payment-collections") {
       sendJson(response, 200, { payment_collection: { id: "paycol_baseline", amount: CART.total, currency_code: CART.currency_code, payment_sessions: paymentSessions } });
       return;
     }
     if (requestUrl.pathname === "/store/payment-collections/paycol_baseline/payment-sessions") {
+      const body = await readJsonBody(request) as { data?: { acceptance?: Record<string, unknown> } };
+      const accepted = body?.data?.acceptance;
+      if (accepted?.offer !== true || accepted.privacy !== true || accepted.publication !== "bundled-20261229") {
+        sendJson(response, 400, { message: "Missing checkout acknowledgement" });
+        return;
+      }
       paymentSessionInitializations += 1;
       const sessionId = customSessionControl
         ? `payses_fixture_${paymentSessionInitializations}`

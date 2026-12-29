@@ -29,16 +29,19 @@ const TBANK_ENVIRONMENT_SCHEMA = z.object({
     "https://rest-api-test.tinkoff.ru/v2",
   ]),
   TBANK_SUCCESS_URL: z.enum([
+    "https://mariomikke.ru/checkout/success",
     "https://mariomikke.shop/checkout/success",
     "https://www.mariomikke.shop/checkout/success",
   ]),
   TBANK_FAIL_URL: z.enum([
+    "https://mariomikke.ru/checkout/fail",
     "https://mariomikke.shop/checkout/fail",
     "https://www.mariomikke.shop/checkout/fail",
   ]),
-  TBANK_NOTIFICATION_URL: z.literal(
+  TBANK_NOTIFICATION_URL: z.enum([
+    "https://api.mariomikke.ru/hooks/payment/tbank",
     "https://api.mariomikke.shop/hooks/payment/tbank",
-  ),
+  ]),
 }).superRefine((environment, context) => {
   if (environment.TBANK_RECEIPT_SNAPSHOT_SECRET === environment.TBANK_PASSWORD) {
     context.addIssue({
@@ -115,6 +118,22 @@ export function parseTbankEnvironment(
     ];
     throw new TBankConfigurationError(variables);
   }
+
+  // Both return pages must be able to read the original tab's sessionStorage.
+  const storefront = new URL(result.data.TBANK_SUCCESS_URL);
+  const api = "https://api." + storefront.hostname.replace(/^www\./, "");
+  const mismatches: string[] = [];
+  if (new URL(result.data.TBANK_FAIL_URL).origin !== storefront.origin) {
+    mismatches.push("TBANK_FAIL_URL");
+  }
+  if (new URL(result.data.TBANK_NOTIFICATION_URL).origin !== api) {
+    mismatches.push("TBANK_NOTIFICATION_URL");
+  }
+  for (const [name, expected] of [["STOREFRONT_URL", storefront.origin], ["PUBLIC_BACKEND_URL", api]]) {
+    const configured = environment[name];
+    if (configured !== undefined && configured.replace(/\/$/, "") !== expected) mismatches.push(name);
+  }
+  if (mismatches.length) throw new TBankConfigurationError(mismatches);
 
   return {
     enabled: true,

@@ -1,3 +1,4 @@
+import { packUnits, savedBox, type PackingBox, type PackingRow } from "../../lib/carrier-packing";
 import { createHash } from "node:crypto";
 import { BigNumber } from "@medusajs/framework/utils";
 import { z } from "@medusajs/framework/zod";
@@ -80,7 +81,7 @@ export class UnsupportedCdekCancellationError extends Error {
   readonly name = "UnsupportedCdekCancellationError";
 
   constructor() {
-    super("CDEK fulfillment cancellation is unsupported");
+    super("Нет подтверждённых данных отправления СДЭК для отмены");
   }
 }
 
@@ -272,11 +273,21 @@ export function validateCdekPackages(data: Record<string, unknown>, packages: Cd
   }
 }
 
-export function cdekTariffPackages(packages: CdekPackageManifest) {
-  return packages.map(({ weight, length, width, height }) => ({ weight, length, width, height }));
+function packedCdek(packages: CdekPackageManifest, box?: PackingBox) {
+  return packUnits(packages, ({ weight, length, width, height }) => ({ weight, length, width, height }), box);
 }
 
-export function buildCdekOrderPackages(packages: CdekPackageManifest, order: Record<string, unknown> | undefined) {
+export function cdekPackingList(data: Record<string, unknown>): PackingRow[] {
+  const units = manifestSchema.parse(data.validated_packages).sort(comparePlaces);
+  return packedCdek(units, savedBox(data)).map(({ dimensions, units }) =>
+    ({ ...dimensions, variants: units.map(unit => unit.variant_id) }));
+}
+
+export function cdekTariffPackages(packages: CdekPackageManifest, box?: PackingBox) {
+  return packedCdek(packages, box).map(parcel => parcel.dimensions);
+}
+
+export function buildCdekOrderPackages(packages: CdekPackageManifest, order: Record<string, unknown> | undefined, box?: PackingBox) {
   if (order?.currency_code !== "rub") {
     throw new CdekFulfillmentDataError("RUB order currency is required for declared item prices");
   }
@@ -288,17 +299,17 @@ export function buildCdekOrderPackages(packages: CdekPackageManifest, order: Rec
     const wareKey = parseWithSchema(z.string().min(1).max(50).regex(/^[A-Za-zА-Яа-яЁё0-9 !@"#№$;%^:&?*()_+=<>,.{}\[\]/-]+$/u), variantId, "item identity");
     itemDetails[JSON.stringify([variantId, line.unit_price])] = { name, ware_key: wareKey };
   }
-  return packages.map((place) => {
-    const details = itemDetails[JSON.stringify([place.variant_id, place.unit_price])];
-    if (!details) throw new CdekFulfillmentDataError("package item is absent from order");
-    return {
-      number: place.number,
-      weight: place.weight,
-      length: place.length,
-      width: place.width,
-      height: place.height,
-      items: [{ ...details, cost: place.unit_price, weight: place.weight, amount: 1 as const, payment: { value: 0 as const } }],
-    };
+  return packedCdek(packages, box).map(({ units, dimensions }) => {
+    const items = new Map<string, { name: string; ware_key: string; cost: number; weight: number; amount: number; payment: { value: 0 } }>();
+    for (const unit of units) {
+      const details = itemDetails[JSON.stringify([unit.variant_id, unit.unit_price])];
+      if (!details) throw new CdekFulfillmentDataError("package item is absent from order");
+      const key = JSON.stringify([unit.variant_id, unit.unit_price, unit.weight]);
+      const existing = items.get(key);
+      if (existing) existing.amount++;
+      else items.set(key, { ...details, cost: unit.unit_price, weight: unit.weight, amount: 1, payment: { value: 0 } });
+    }
+    return { number: units[0].number, ...dimensions, items: [...items.values()] };
   });
 }
 

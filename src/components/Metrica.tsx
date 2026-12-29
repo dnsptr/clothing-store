@@ -22,7 +22,7 @@ export default function Metrica() {
     return () => window.removeEventListener("mm-open-cookie-settings", open);
   }, []);
   useEffect(() => {
-    if (choice !== "analytics") { lastHit.current = ""; return; }
+    if (choice !== "analytics" || pathname === "/order") { lastHit.current = ""; return; }
     if (!initMetrica()) return;
     if (!pathname || lastHit.current === pathname) return;
     lastHit.current = pathname;
@@ -30,7 +30,7 @@ export default function Metrica() {
   }, [choice, pathname]);
 
   return <>
-    {metricaId && choice === "analytics" && <Script id="mario-mikke-metrica" src="https://mc.yandex.ru/metrika/tag.js" strategy="afterInteractive" />}
+    {metricaId && pathname !== "/order" && choice === "analytics" && <Script id="mario-mikke-metrica" src="https://mc.yandex.ru/metrika/tag.js" strategy="afterInteractive" />}
     {(choice === null || settings) && <aside className={styles.banner} aria-label="Настройки cookie">
       <p>Сайт сохраняет корзину и избранное и поддерживает вход с помощью cookie и локального хранилища. {metricaId && "Аналитические cookie Яндекс.Метрики используются только с вашего согласия. "}<Link href="/info/cookies">Политика cookie</Link></p>
       <div className={styles.actions}>

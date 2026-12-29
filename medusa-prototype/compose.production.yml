@@ -58,6 +58,8 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       COOKIE_SECRET: ${COOKIE_SECRET}
       AUTH_MFA_ENCRYPTION_KEY: ${AUTH_MFA_ENCRYPTION_KEY}
+      STAFF_REQUIRE_MFA: ${STAFF_REQUIRE_MFA:-false}
+      CARRIER_PACKING_BOX: ${CARRIER_PACKING_BOX:-}
       CDEK_ENABLED: ${CDEK_ENABLED:-false}
       CDEK_API_BASE_URL: ${CDEK_API_BASE_URL:-}
       CDEK_CLIENT_ID: ${CDEK_CLIENT_ID:-}
@@ -65,6 +67,7 @@ services:
       CDEK_FROM_CITY_CODE: ${CDEK_FROM_CITY_CODE:-}
       CDEK_PVZ_PRICE_RUB: ${CDEK_PVZ_PRICE_RUB:-}
       CDEK_COURIER_PRICE_RUB: ${CDEK_COURIER_PRICE_RUB:-}
+      CDEK_CUSTOMER_RETURN_TARIFF: ${CDEK_CUSTOMER_RETURN_TARIFF:-}
       YANDEX_DELIVERY_ENABLED: ${YANDEX_DELIVERY_ENABLED:-false}
       YANDEX_DELIVERY_TOKEN: ${YANDEX_DELIVERY_TOKEN:-}
       YANDEX_DELIVERY_API_BASE_URL: ${YANDEX_DELIVERY_API_BASE_URL:-}
@@ -104,6 +107,11 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      ORDER_NOTIFICATION_EMAIL: ${ORDER_NOTIFICATION_EMAIL:-}
+      ORDER_TRACKING_SECRET: ${ORDER_TRACKING_SECRET:-}
+      CARRIER_EMAIL_ENABLED: ${CARRIER_EMAIL_ENABLED:-false}
+      STAFF_AUDIT_ENABLED: ${STAFF_AUDIT_ENABLED:-false}
+      STAFF_AUDIT_READER_IDS: ${STAFF_AUDIT_READER_IDS:-}
       ACCOUNT_EMAIL_CODE_SECRET: ${ACCOUNT_EMAIL_CODE_SECRET:-}
       MEDUSA_ADMIN_ONBOARDING_TYPE: default
       MEDUSA_WORKER_MODE: shared
@@ -174,14 +182,16 @@ services:
           TS=$$(date +%Y%m%d_%H%M%S)
           TMP="/backups/.medusa_$$TS.dump.part"
           if pg_dump -h 127.0.0.1 -U medusa -Fc medusa_backend > "$$TMP" \
-            && pg_restore --list "$$TMP" > /dev/null 2>&1; then
-            gzip -c "$$TMP" > "/backups/medusa_$$TS.dump.gz"
+            && pg_restore --list "$$TMP" > /dev/null 2>&1 \
+            && gzip -c "$$TMP" > "$$TMP.gz" \
+            && gzip -t "$$TMP.gz" \
+            && mv "$$TMP.gz" "/backups/medusa_$$TS.dump.gz"; then
             rm -f "$$TMP"
             find /backups -name '*.dump.gz' -mtime +7 -delete
-            find /backups -name '*.dump.part' -mtime +1 -delete
+            find /backups -name '*.dump.part*' -mtime +1 -delete
             echo "[pg_backup] ok: medusa_$$TS.dump.gz"
           else
-            rm -f "$$TMP"
+            rm -f "$$TMP" "$$TMP.gz"
             echo "[pg_backup] FAILED at $$TS — старые копии сохранены" >&2
           fi
           sleep 86400

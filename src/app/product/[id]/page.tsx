@@ -4,11 +4,13 @@ import type { Product } from "../../../data/mockData";
 import { MOCK_PRODUCTS } from "../../../data/mockData";
 import {
   CATALOG_REVALIDATE_SECONDS,
+  isCheckoutEnabled,
   fetchMedusaProductByFrontendId,
   isMedusaConfigured,
   storefrontDataMode,
 } from "../../../lib/medusa";
 import { formatPrice } from "../../../lib/format";
+import { productJsonLd } from "../../../lib/catalog-seo";
 import ProductDetailClient from "./ProductDetailClient";
 import Header from "../../../components/Header";
 import Footer from "../../../components/Footer";
@@ -16,6 +18,7 @@ import styles from "./product.module.css";
 
 interface ProductPageProps {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ variant?: string | string[] }>;
 }
 
 const isPagesExport = process.env.BUILD_TARGET === "pages";
@@ -85,7 +88,7 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
   const resolution = await resolveProduct(id);
 
   if (resolution.status !== "ok") {
-    return { title: "Товар не найден | Mario Mikke" };
+    return { title: "Товар не найден | Mario Mikke", robots: { index: false } };
   }
 
   const { product } = resolution;
@@ -96,6 +99,7 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
     title,
     description,
     alternates: { canonical: `/product/${product.id}` },
+    ...(product.isPreview && { robots: { index: false } }),
     openGraph: {
       title,
       description,
@@ -107,7 +111,7 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
   };
 }
 
-export default async function ProductDetailPage({ params }: ProductPageProps) {
+export default async function ProductDetailPage({ params, searchParams }: ProductPageProps) {
   const { id } = await params;
   const resolution = await resolveProduct(id);
 
@@ -117,14 +121,20 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
   if (resolution.status === "missing") {
     notFound();
   }
+  const requested = isPagesExport ? undefined : (await searchParams).variant;
+  const variant = typeof requested === "string" ? requested : undefined;
+  const jsonLd = resolution.status === "ok" && isMedusaConfigured
+    ? productJsonLd(resolution.product, isCheckoutEnabled) : null;
 
   return (
     <>
+      {jsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />}
       <Header />
 
       <main className={styles.pageWrapper}>
         <div className={styles.shell}>
           <ProductDetailClient
+            variantId={variant}
             productId={id}
             initialProduct={resolution.status === "ok" ? resolution.product : null}
             serverError={resolution.status === "error"}

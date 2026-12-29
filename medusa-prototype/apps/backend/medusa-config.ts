@@ -308,6 +308,8 @@ module.exports = defineConfig({
     { resolve: './src/modules/staff-audit' },
     ...tbankNotificationModule,
     { resolve: './src/modules/checkout-access' },
+    { resolve: './src/modules/customer-returns' },
+    { resolve: './src/modules/customer-favorites' },
     { resolve: './src/modules/checkout-holds' },
     { resolve: './src/modules/customer-email-code' },
     ...notificationModule,

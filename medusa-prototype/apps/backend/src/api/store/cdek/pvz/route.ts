@@ -11,7 +11,7 @@ import {
 const POSITIVE_INTEGER_TEXT = z.string().regex(/^\d+$/u).transform(Number);
 const PVZ_QUERY_SCHEMA = z.object({
   city_code: POSITIVE_INTEGER_TEXT.pipe(z.number().int().min(1).max(10_000_000)),
-  limit: POSITIVE_INTEGER_TEXT.pipe(z.number().int().min(1).max(100)).default(100),
+  limit: POSITIVE_INTEGER_TEXT.pipe(z.number().int().min(1).max(100)).optional(),
 });
 
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
@@ -48,11 +48,11 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   try {
     const { city_code: cityCode, limit } = queryResult.data;
     const pvz = await publicCdekGuard.run<CdekDeliveryPoint[]>({
-      key: `pvz:${cityCode}:${limit}`,
+      key: `pvz:${cityCode}`,
       cacheTtlMs: 60_000,
       execute: () => client.getDeliveryPoints(cityCode),
     });
-    return res.json({ pvz: pvz.slice(0, limit) });
+    return res.json({ pvz: limit === undefined ? pvz : pvz.slice(0, limit) });
   } catch (error) {
     if (error instanceof PublicCdekGuardError) {
       const status = error.reason === "rate_limited" ? 429 : 503;

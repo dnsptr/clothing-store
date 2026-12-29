@@ -211,6 +211,8 @@ const OrderFiscalRefund = ({ data: order }: DetailWidgetProps<AdminOrder>) => {
       <Heading level="h3">История операций</Heading>
       {!preview.operations.length && <p className="text-sm">Операций ещё нет.</p>}
       <ul className="space-y-3">{preview.operations.map((operation) => <li key={operation.id} className="rounded border p-3 text-sm">
+        {operation.kind === "refund" && operation.native_refund_id && operation.state === "succeeded" && operation.fiscal_state === "succeeded" &&
+          <p>Код для журнала возвратов · <code className="select-all">{operation.id}</code></p>}
         <p>{operation.kind === "refund" ? "Возврат" : "Полный расчёт"} · {money(operation.amount_kopecks)} · {operation.created_at}</p>
         <p>{stateLabels[operation.state]} · {fiscalLabels[operation.fiscal_state]}</p>
         <p>ID: {operation.id} · Ключ: {operation.idempotency_key}{operation.native_refund_id ? ` · Medusa refund: ${operation.native_refund_id}` : ""}</p>

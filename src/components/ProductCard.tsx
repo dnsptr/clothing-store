@@ -44,7 +44,7 @@ export default function ProductCard({
           type="button"
           onClick={() => toggleFavorite(product.id)}
           aria-pressed={isSaved}
-          aria-label="Добавить в избранное"
+          aria-label={isSaved ? "Убрать из избранного" : "Добавить в избранное"}
         >
           <BookmarkIcon active={isSaved} />
         </button>

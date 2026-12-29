@@ -102,10 +102,14 @@ export const offerConfirmResponseSchema = z.object({
 
 export const requestInfoResponseSchema = z.object({
   request_id: boundedText,
-  state: z.object({ status: boundedText }),
+  state: z.object({ status: boundedText, timestamp_unix: z.number().int().positive().optional() }),
+  sharing_url: z.string().optional().nullable(),
 }).transform((val) => ({
   requestId: val.request_id,
   status: val.state.status,
+  timestamp: val.state.timestamp_unix,
+  trackingUrl: val.sharing_url && /^https:\/\/dostavka\.yandex\.ru\/route\/[\w-]{1,200}$/.test(val.sharing_url)
+    ? val.sharing_url : undefined,
 }));
 
 export const cancellationResponseSchema = z.object({

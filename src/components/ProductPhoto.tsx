@@ -13,6 +13,6 @@ function isPreparedCatalogPhoto(src: ImageProps["src"]) {
   }
 }
 
-export default function ProductPhoto(props: ImageProps) {
-  return <Image {...props} unoptimized={props.unoptimized ?? isPreparedCatalogPhoto(props.src)} />;
+export default function ProductPhoto({ alt, ...props }: ImageProps) {
+  return <Image {...props} alt={alt} unoptimized={props.unoptimized ?? isPreparedCatalogPhoto(props.src)} />;
 }

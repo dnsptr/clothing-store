@@ -1,10 +1,38 @@
 import { createSmtpTransport, type SmtpTransport } from "../email-smtp/transport";
+import { customerLetter, storefrontLink } from "../../lib/customer-letter";
+import { bannerAttachments, codeEmail } from "./email";
 
 let smtp: { from: string; transport: SmtpTransport } | undefined;
 
 // Use SMTP directly so Medusa never writes the plaintext code to its notification table.
 // A success here means accepted by the SMTP relay, not delivered to an inbox.
-export async function sendAccountEmailCode(email: string, code: string): Promise<boolean> {
+export function sendAccountEmailCode(email: string, code: string) {
+  return send(email, codeEmail("registration", code));
+}
+
+export function sendResetCode(email: string, code: string) {
+  return send(email, codeEmail("reset", code));
+}
+
+export function sendChangeCode(email: string, code: string) {
+  return send(email, codeEmail("change", code));
+}
+
+export function sendPasswordChanged(email: string) {
+  return sendAccountNotice(email, "Пароль изменён",
+    "Пароль от вашего личного кабинета изменён. Если это сделали не вы, восстановите доступ через сайт и свяжитесь с поддержкой магазина.", "Пароль Mario Mikke изменён");
+}
+
+export function sendAccountNotice(email: string, title: string, text: string, subject = title + " · Mario Mikke") {
+  return send(email, {
+    subject,
+    text, attachments: bannerAttachments(),
+    html: customerLetter({ title, section: "Личный кабинет", lines: [text],
+      action: { url: storefrontLink("/info/contacts"), label: "Связаться с магазином" } }),
+  });
+}
+
+async function send(email: string, message: ReturnType<typeof codeEmail>): Promise<boolean> {
   try {
     if (!smtp) {
       const { SMTP_HOST: host, SMTP_USER: user, SMTP_PASSWORD: password, SMTP_FROM: from,
@@ -22,8 +50,7 @@ export async function sendAccountEmailCode(email: string, code: string): Promise
     const result = await smtp.transport.sendMail({
       from: smtp.from,
       to: email,
-      subject: "Код регистрации Mario Mikke",
-      text: `Ваш код для подтверждения email при регистрации: ${code}\n\nКод действует 10 минут. Если вы его не запрашивали, просто проигнорируйте письмо.`,
+      ...message,
     });
     return result.accepted.length === 1 && result.rejected.length === 0;
   } catch {

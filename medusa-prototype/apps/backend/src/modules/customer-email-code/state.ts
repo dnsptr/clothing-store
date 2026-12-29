@@ -64,6 +64,21 @@ async function removeExpired(tx: Knex.Transaction, table: typeof RATE | typeof C
   )`);
 }
 
+// Shared across storefront instances. Count attempts, including successful ones,
+// for a fixed window, without storing addresses or trusting forwarded headers.
+export async function limitPasswordLogin(db: Knex, secret: string, email: string) {
+  try {
+    await db.transaction(async tx => {
+      await takeQuota(tx, "login:" + hmac(secret, "login", email), 300, 12);
+      await removeExpired(tx, RATE);
+    });
+    return 0;
+  } catch (error) {
+    if (error instanceof RateLimited) return error.retryAfter;
+    throw error;
+  }
+}
+
 async function postgresNow(tx: Knex.Transaction) {
   const { rows: [row] } = await tx.raw<{ rows: { now: Date }[] }>("select clock_timestamp() as now");
   return row.now.getTime();

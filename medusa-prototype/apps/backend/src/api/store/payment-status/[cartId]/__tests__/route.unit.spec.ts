@@ -1,4 +1,6 @@
 import { GET } from "../route";
+import { POST } from "../../../payment-return/route";
+import { issuePaymentReturn, openPaymentReturn } from "../../../../../modules/tbank/lib/payment-return";
 
 const CART_ID = "cart_01J00000000000000000000000";
 const PAYMENT_COLLECTION_ID = "pay_col_01J00000000000000000000000";
@@ -87,6 +89,58 @@ function routeHarness(input: { readonly cartId: string; readonly scenario: Requi
   };
   return { request, response, graph, listTbankPaymentAttempts, bankGetState, resolve };
 }
+
+describe("POST /store/payment-return", () => {
+  const options = {
+    terminalKey: "TestTerminal",
+    receiptSnapshotSecret: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  };
+  beforeEach(() => {
+    jest.replaceProperty(process, "env", {
+      ...process.env, TBANK_ENABLED: "true", TBANK_TERMINAL_KEY: options.terminalKey,
+      TBANK_RECEIPT_SNAPSHOT_SECRET: options.receiptSnapshotSecret,
+      TBANK_PAYMENT_PROVIDER_ID: "pp_tbank_tbank", TBANK_PASSWORD: "fixture-password",
+      TBANK_API_BASE_URL: "https://rest-api-test.tinkoff.ru/v2",
+      TBANK_SUCCESS_URL: "https://mariomikke.ru/checkout/success",
+      TBANK_FAIL_URL: "https://mariomikke.ru/checkout/fail",
+      TBANK_NOTIFICATION_URL: "https://api.mariomikke.ru/hooks/payment/tbank",
+    });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it("reports only the authorized session, including when another session on that cart was paid", async () => {
+    const previous = "payses_previous";
+    const base = scenario();
+    const records = scenario({
+      sessions: [...base.sessions, { ...base.sessions[0], id: previous }],
+      attempts: [...base.attempts, { ...base.attempts[0], payment_session_id: previous }],
+      payments: [{ payment_session_id: previous, captured_at: new Date() }],
+      orders: [{ cart_id: CART_ID, order_id: "order_1" }],
+    });
+    for (const session of [previous, PAYMENT_SESSION_ID]) {
+      const { request, response, bankGetState } = routeHarness({ cartId: CART_ID, scenario: records });
+      const token = issuePaymentReturn(options, CART_ID, session);
+      await POST({ ...request, body: { token } } as never, response as never);
+      expect(response.body).toEqual(session === previous
+        ? { payment: "confirmed", order: "ready" } : { payment: "pending", order: "pending" });
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(bankGetState).not.toHaveBeenCalled();
+    }
+  });
+
+  it("rejects invalid, expired or foreign terminal credentials before database access", async () => {
+    const token = issuePaymentReturn(options, CART_ID, PAYMENT_SESSION_ID);
+    expect(token).not.toContain(CART_ID);
+    expect(openPaymentReturn({ ...options, terminalKey: "Other" }, token)).toBeNull();
+    for (const value of [undefined, "", CART_ID, [token], (token[0] === "a" ? "b" : "a") + token.slice(1), token]) {
+      if (value === token) jest.spyOn(Date, "now").mockReturnValue(Date.now() + 3600001);
+      const { request, response, resolve } = routeHarness({ cartId: CART_ID, scenario: scenario() });
+      await POST({ ...request, body: { token: value } } as never, response as never);
+      expect(response.statusCode).toBe(404);
+      expect(resolve).not.toHaveBeenCalled();
+    }
+  });
+});
 
 describe("GET /store/payment-status/:cartId", () => {
   it.each([

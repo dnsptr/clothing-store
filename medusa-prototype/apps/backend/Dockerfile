@@ -6,6 +6,7 @@ WORKDIR /workspace
 COPY package.json package-lock.json ./
 COPY apps/backend/package.json apps/backend/package.json
 COPY vendor/picomatch ./vendor/picomatch
+COPY vendor/cron-compat ./vendor/cron-compat
 # Keep integrity-checked downloads outside image layers. The shared lock
 # serializes full/prod installs on memory-constrained builders.
 RUN --mount=type=cache,target=/root/.npm,sharing=locked \
@@ -27,6 +28,7 @@ WORKDIR /workspace
 COPY package.json package-lock.json ./
 COPY apps/backend/package.json apps/backend/package.json
 COPY vendor/picomatch ./vendor/picomatch
+COPY vendor/cron-compat ./vendor/cron-compat
 RUN --mount=type=cache,target=/root/.npm,sharing=locked \
   npm config set maxsockets 5 \
   && npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline
@@ -49,6 +51,7 @@ COPY --chown=node:node --from=production-deps /workspace/package.json /workspace
 COPY --chown=node:node --from=production-deps /workspace/node_modules /app/node_modules
 # Local npm overrides are linked relative to /app/node_modules.
 COPY --chown=node:node --from=production-deps /workspace/vendor/picomatch /app/vendor/picomatch
+COPY --chown=node:node --from=production-deps /workspace/vendor/cron-compat /app/vendor/cron-compat
 RUN mkdir -p /app/apps/backend/static \
   && chown node:node /app/apps/backend /app/apps/backend/static
 

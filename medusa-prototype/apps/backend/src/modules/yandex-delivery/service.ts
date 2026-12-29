@@ -1,4 +1,5 @@
-import { AbstractFulfillmentProviderService } from "@medusajs/framework/utils";
+import { checkoutBox } from "../../lib/carrier-packing";
+import { AbstractFulfillmentProviderService, MedusaError } from "@medusajs/framework/utils";
 import type {
   CalculatedShippingOptionPrice,
   CreateFulfillmentResult,
@@ -6,6 +7,7 @@ import type {
   ValidateFulfillmentDataContext,
 } from "@medusajs/types";
 
+import { yandexCompleted } from "../../lib/carrier-status";
 import {
   selectCheckoutHandoff,
   selectFulfillmentHandoff,
@@ -62,17 +64,19 @@ export default class YandexDeliveryFulfillmentProviderService extends AbstractFu
     if (optionData["id"] !== YANDEX_OPTION_PVZ) throw new YandexFulfillmentDataError("option");
     const origin = selectHandoffPoint(context.from_location, "yandex");
     const selection = validatePvzSelection(data);
+    const box = checkoutBox();
     const { manifest, places, assessedPriceRub } = buildCartPackages(context.items);
     const points = await this.client.getPickupPoints({ geo_id: selection.geo_id });
     const verified = confirmPvzSelection(data, points);
     const quote = await this.client.calculatePricing({
       sourceStationId: origin.id,
-      destinationStationId: verified.platform_station_id, places, assessedPriceRub,
+      destinationStationId: verified.platform_station_id, places, assessedPriceRub, box,
     });
     return {
       ...verified,
       handoff_origin: origin,
       package_manifest: manifest,
+      ...(box && { packing_box_v1: box }),
       carrier_quote_amount: quote.priceRub,
       carrier_quote_currency: quote.currency,
     };
@@ -125,6 +129,15 @@ export default class YandexDeliveryFulfillmentProviderService extends AbstractFu
   }
 
   async cancelFulfillment(fulfillment: Record<string, unknown>): Promise<void> {
-    await this.client.cancelRequest(requireRequestId(fulfillment));
+    const requestId = requireRequestId(fulfillment);
+    try {
+      const { status } = await this.client.getRequestInfo(requestId);
+      if (status === "CANCELLED") return;
+      if (yandexCompleted.has(status)) throw new Error("Shipment already completed");
+      await this.client.cancelRequest(requestId);
+    } catch {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA,
+        "Яндекс не подтвердил отмену. Обновите статус и проверьте отправление в кабинете Яндекса.");
+    }
   }
 }
