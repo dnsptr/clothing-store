@@ -274,15 +274,24 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
             { headers, validateStatus: () => true },
           );
           expect(freePayment.status).toBe(400);
+          for (const [acceptance, status] of [[undefined, 400], [{ offer: true, privacy: true, publication: "old" }, 409]] as const) {
+            const denied = await api.post(`/store/payment-collections/${paymentCollectionId}/payment-sessions`,
+              { provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100, acceptance } },
+              { headers, validateStatus: () => true });
+            expect(denied.status).toBe(status);
+          }
           const initiated = await api.post(
             `/store/payment-collections/${paymentCollectionId}/payment-sessions`,
-            { provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100 } },
+            { provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100, acceptance: { offer: true, privacy: true, publication: "bundled-20261229" } } },
             { headers },
           );
           const session = initiated.data.payment_collection.payment_sessions.find(
             (item: { provider_id: string }) => item.provider_id === "pp_tbank_tbank",
           );
           expect(session.data.paymentUrl).toBe("https://rest-api-test.tinkoff.ru/offline-checkout");
+          const accepted = await container.resolve(ContainerRegistrationKeys.PG_CONNECTION)("checkout_acceptance")
+            .where({ cart_id: cartId, collection_id: paymentCollectionId });
+          expect(accepted).toMatchObject([{ offer_accepted: true, privacy_acknowledged: true, publication_id: "bundled-20261229" }]);
           const changedRecipient = await api.post(`/store/carts/${cartId}`, { email: "changed@example.test" }, {
             headers, validateStatus: () => true,
           });
@@ -338,7 +347,7 @@ describeTbank("T-Bank checkout with PostgreSQL (offline bank)", () => {
           await api.post(`/store/carts/${competingId}/shipping-methods`, { option_id: shippingOption.id }, { headers: competingHeaders });
           const competingCollection = await api.post("/store/payment-collections", { cart_id: competingId }, { headers: competingHeaders });
           const competingInit = await api.post(`/store/payment-collections/${competingCollection.data.payment_collection.id}/payment-sessions`, {
-            provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100 },
+            provider_id: "pp_tbank_tbank", data: { expected_total: amountKopecks / 100, acceptance: { offer: true, privacy: true, publication: "bundled-20261229" } },
           }, { headers: competingHeaders, validateStatus: () => true });
           expect(competingInit.status).toBeGreaterThanOrEqual(400);
           expect(competingInit.status).toBeLessThan(500);

@@ -6,6 +6,7 @@ import { isFullyCaptured, type PaymentEvidence } from "../../lib/prepaid-order";
 import { TBANK_NOTIFICATION_MODULE } from "../../modules/tbank-notifications";
 import type TbankNotificationModuleService from "../../modules/tbank-notifications/service";
 import { TBANK_PAYMENT_PROVIDER_ID } from "../../modules/tbank/provider-id";
+import { recordCheckoutAcceptance } from "./checkout-acceptance";
 import { blocksNextOperation } from "../../modules/tbank/lib/refund-ledger";
 
 // Medusa accepts payment sessions for pp_system_default even when that provider
@@ -39,12 +40,13 @@ export async function requireCheckoutDelivery(
   if (links.data.length !== 1 || !cartId) {
     throw new MedusaError(MedusaError.Types.INVALID_DATA, "Корзина платёжной коллекции не найдена");
   }
-  const body = req.body as { data?: { expected_total?: unknown } };
+  const body = req.body as { data?: { expected_total?: unknown; acceptance?: unknown } };
   const expectedTotal = body?.data?.expected_total;
   if (typeof expectedTotal !== "number" || !Number.isFinite(expectedTotal)) {
     throw new MedusaError(MedusaError.Types.INVALID_DATA, "Подтвердите итоговую сумму заказа");
   }
   await revalidateCheckoutDeliveryForPayment(req.scope, cartId, expectedTotal);
+  await recordCheckoutAcceptance(req.scope, cartId, req.params.id, expectedTotal, body.data?.acceptance);
   next();
 }
 

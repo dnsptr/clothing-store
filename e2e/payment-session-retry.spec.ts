@@ -21,7 +21,8 @@ async function fillCheckout(page: Parameters<typeof seedCart>[0]): Promise<void>
   await page.locator('input[name="city"]').fill("Москва");
   await page.locator('input[name="zip"]').fill("123456");
   await page.locator('input[name="address"]').fill("ул. Тверская, д. 1");
-  await page.getByRole("checkbox").check();
+  await page.getByRole("checkbox", { name: /публичной оферты/ }).check();
+  await page.getByRole("checkbox", { name: /политикой обработки/ }).check();
 }
 
 async function paymentObservations(request: Parameters<typeof resetFixture>[0]) {

@@ -87,7 +87,8 @@ async function submitCheckout(page: Page): Promise<void> {
   await page.locator('input[name="lastName"]').fill("Ivanova");
   await page.locator('input[name="email"]').fill("anna@example.test");
   await page.locator('input[name="phone"]').fill("+79990000000");
-  await page.locator('input[type="checkbox"]').check();
+  await page.getByRole("checkbox", { name: /публичной оферты/ }).check();
+  await page.getByRole("checkbox", { name: /политикой обработки/ }).check();
   await page.getByRole("button", { name: "Подтвердить заказ" }).click();
 }
 

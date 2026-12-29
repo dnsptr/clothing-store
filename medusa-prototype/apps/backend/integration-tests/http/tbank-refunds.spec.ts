@@ -116,7 +116,7 @@ describeTbank("T-Bank native refunds with PostgreSQL and an isolated bank", () =
       const total = Math.round(Number(shipped.data.cart.total) * 100);
       const collection = await api.post("/store/payment-collections", { cart_id: cartId }, { headers });
       const initiated = await api.post(`/store/payment-collections/${collection.data.payment_collection.id}/payment-sessions`, {
-        provider_id: "pp_tbank_tbank", data: { expected_total: total / 100 },
+        provider_id: "pp_tbank_tbank", data: { expected_total: total / 100, acceptance: { offer: true, privacy: true, publication: "bundled-20261229" } },
       }, { headers });
       const session = initiated.data.payment_collection.payment_sessions.find((item: { provider_id: string }) => item.provider_id === "pp_tbank_tbank");
       const state = [...states.values()].find((item) => item.orderId === session.id)!;

@@ -1167,7 +1167,9 @@ export async function assertMedusaCheckoutStock(cartId: string): Promise<void> {
  * доходить нечему, но если UI-гейт когда-нибудь обойдут, отказ произойдёт
  * здесь, а не в виде неоплаченного заказа в админке.
  */
-export async function initializeMedusaPaymentSession(paymentCollectionId: string, cartId: string, expectedTotal: number) {
+export type CheckoutAcceptance = { offer: boolean; privacy: boolean; publication: string };
+
+export async function initializeMedusaPaymentSession(paymentCollectionId: string, cartId: string, expectedTotal: number, acceptance: CheckoutAcceptance) {
   if (!isCheckoutEnabled) {
     throw new Error(
       "Оплата не настроена: NEXT_PUBLIC_MEDUSA_PAYMENT_PROVIDER_ID не задан " +
@@ -1179,7 +1181,7 @@ export async function initializeMedusaPaymentSession(paymentCollectionId: string
   const response = await medusaRequest(endpoint, {
     method: "POST",
     cartId,
-    body: { provider_id: medusaPaymentProviderId, data: { expected_total: expectedTotal } },
+    body: { provider_id: medusaPaymentProviderId, data: { expected_total: expectedTotal, acceptance } },
     parse: parseInitializedPaymentCollectionResponse,
   });
   const session = response.payment_collection.payment_sessions?.find(

@@ -149,7 +149,8 @@ test.describe("Payment Return UI", () => {
     await page.locator('input[name="lastName"]').fill("Иванова");
     await page.locator('input[name="email"]').fill("anna@example.test");
     await page.locator('input[name="phone"]').fill("+79990000000");
-    await page.locator('input[type="checkbox"]').check();
+    await page.getByRole("checkbox", { name: /публичной оферты/ }).check();
+    await page.getByRole("checkbox", { name: /политикой обработки/ }).check();
     await page.getByRole("button", { name: "Подтвердить заказ" }).click();
     await expect(page.getByRole("heading", { name: "Оплата принята, заказ формируется" })).toBeVisible({ timeout: 15000 });
     expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("clothing-store-payment-return") || "null")))

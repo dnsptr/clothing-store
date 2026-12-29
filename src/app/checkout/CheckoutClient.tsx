@@ -204,7 +204,7 @@ function validateField(name: keyof FormFields, value: string): string {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function CheckoutClient() {
+export default function CheckoutClient({ publication }: { publication: string }) {
   const { products } = useCatalog();
   const {
     cartItems,
@@ -227,6 +227,7 @@ export default function CheckoutClient() {
   const [ownCourierMessage, setOwnCourierMessage] = useState("");
   const ownCourierRequestRef = useRef(0);
   const [hasConsented, setHasConsented] = useState(false);
+  const [readPrivacy, setReadPrivacy] = useState(false);
 
   // Delivery module state
   const [deliveryType, setDeliveryType] = useState<DeliveryType>("yandex-pvz");
@@ -663,8 +664,8 @@ export default function CheckoutClient() {
     if (deliveryType === "yandex-pvz" && validYandexPvz && quotedYandexPrice === null) {
       newErrors.yandexQuote = "Не удалось рассчитать доставку Яндекс Маркет. Выберите пункт ещё раз.";
     }
-    if (!hasConsented) {
-      newErrors.consent = "Подтвердите согласие, чтобы оформить заказ";
+    if (!hasConsented || !readPrivacy) {
+      newErrors.consent = "Примите оферту и подтвердите ознакомление с политикой обработки данных";
     }
     if (Object.values(newErrors).some(Boolean)) {
       setErrors(newErrors);
@@ -783,7 +784,7 @@ export default function CheckoutClient() {
         setSubmitMessage("Итог заказа обновлён. Проверьте сумму и подтвердите оплату ещё раз.");
         return;
       }
-      const result = await completeCheckout(total);
+      const result = await completeCheckout(total, { offer: hasConsented, privacy: readPrivacy, publication });
       if (result.type === "redirect") {
         rememberPaymentReturnContext({
           cartId: result.cartId,
@@ -1511,24 +1512,30 @@ export default function CheckoutClient() {
               />
             </div>
 
-            {/* Согласие фиксируется отдельным действием покупателя, а не
-                надписью под кнопкой: подтверждать согласие с документом нужно
-                осознанно, а сам факт согласия: доказуемо. */}
+            {/* Ознакомление с политикой не разрешает рекламные рассылки. */}
             <label className={styles.consent}>
               <input
                 type="checkbox"
                 checked={hasConsented}
                 onChange={(event) => {
                   setHasConsented(event.target.checked);
-                  if (event.target.checked) setErrors((prev) => ({ ...prev, consent: "" }));
+                  if (event.target.checked && readPrivacy) setErrors((prev) => ({ ...prev, consent: "" }));
                 }}
               />
               <span>
-                Оформляя заказ, я соглашаюсь с условиями{" "}
+                Принимаю условия{" "}
                 <Link href="/info/offer" target="_blank">
                   публичной оферты
                 </Link>{" "}
-                и{" "}
+              </span>
+            </label>
+            <label className={styles.consent}>
+              <input type="checkbox" checked={readPrivacy} onChange={(event) => {
+                setReadPrivacy(event.target.checked);
+                if (event.target.checked && hasConsented) setErrors((prev) => ({ ...prev, consent: "" }));
+              }} />
+              <span>
+                Ознакомлен(а) с{" "}
                 <Link href="/info/privacy" target="_blank">
                   политикой обработки персональных данных
                 </Link>

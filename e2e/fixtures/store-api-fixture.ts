@@ -333,11 +333,21 @@ export async function startStoreApiFixture(port: number): Promise<StoreApiFixtur
       sendJson(response, 200, { cart: { ...CART, id } });
       return;
     }
+    if (requestUrl.pathname === "/store/content/site") {
+      sendJson(response, 200, { content: null, publicationId: null });
+      return;
+    }
     if (requestUrl.pathname === "/store/payment-collections") {
       sendJson(response, 200, { payment_collection: { id: "paycol_baseline", amount: CART.total, currency_code: CART.currency_code, payment_sessions: paymentSessions } });
       return;
     }
     if (requestUrl.pathname === "/store/payment-collections/paycol_baseline/payment-sessions") {
+      const body = await readJsonBody(request) as { data?: { acceptance?: Record<string, unknown> } };
+      const accepted = body?.data?.acceptance;
+      if (accepted?.offer !== true || accepted.privacy !== true || accepted.publication !== "bundled-20261229") {
+        sendJson(response, 400, { message: "Missing checkout acknowledgement" });
+        return;
+      }
       paymentSessionInitializations += 1;
       const sessionId = customSessionControl
         ? `payses_fixture_${paymentSessionInitializations}`

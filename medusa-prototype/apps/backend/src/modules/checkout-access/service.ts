@@ -1,8 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { MedusaService } from "@medusajs/framework/utils";
 import CartAccess from "./models/cart-access";
+import CheckoutAcceptance from "./models/checkout-acceptance";
 
-class CheckoutAccessModuleService extends MedusaService({ CartAccess }) {
+class CheckoutAccessModuleService extends MedusaService({ CartAccess, CheckoutAcceptance }) {
   async issueCartToken(cartId: string): Promise<string> {
     const token = randomBytes(32).toString("hex");
     await this.createCartAccesses({

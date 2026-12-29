@@ -17,6 +17,7 @@ import {
   listMedusaShippingOptions,
   mapCartLineToProduct,
   medusaPaymentProviderId,
+  type CheckoutAcceptance,
   type MedusaPaymentSession,
   type MedusaShippingOption,
   type MedusaCartLine,
@@ -99,7 +100,7 @@ interface CartContextType {
   checkOwnCourierAvailability: (address: OwnCourierAvailabilityAddress) => Promise<MedusaShippingOption[]>;
   getShippingOptions: () => Promise<MedusaShippingOption[]>;
   getYandexDeliveryQuote: (stationId: string, geoId: number) => Promise<number>;
-  completeCheckout: (expectedTotal: number) => Promise<CheckoutCompletion>;
+  completeCheckout: (expectedTotal: number, acceptance: CheckoutAcceptance) => Promise<CheckoutCompletion>;
   toggleCart: () => void;
   setIsCartOpen: (isOpen: boolean) => void;
   cartCount: number;
@@ -670,7 +671,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     return fetchYandexDeliveryQuote(await getMedusaCartId(), stationId, geoId);
   };
 
-  const completeCheckout = (expectedTotal: number) => enqueueCartMutation<CheckoutCompletion>(async () => {
+  const completeCheckout = (expectedTotal: number, acceptance: CheckoutAcceptance) => enqueueCartMutation<CheckoutCompletion>(async () => {
     if (!isMedusaConfigured) {
       throw new Error("Checkout requires Medusa mode with a configured Store API.");
     }
@@ -688,7 +689,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const paymentCollection = await createMedusaPaymentCollection(cartId);
     let paymentSession: MedusaPaymentSession;
     if (medusaPaymentProviderId === "pp_system_default") {
-      paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal);
+      paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal, acceptance);
     } else {
       const decision = decideTbankSession(
         paymentCollection.payment_sessions,
@@ -700,7 +701,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return { type: "redirect", paymentUrl: decision.paymentUrl, returnToken: decision.returnToken, cartId, cartAccessToken };
       }
       if (decision.kind === "reject") throw new CheckoutError(decision.message);
-      paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal);
+      paymentSession = await initializeMedusaPaymentSession(paymentCollection.id, cartId, expectedTotal, acceptance);
     }
 
     // Встроенный провайдер оставлен только для локального/e2e escape hatch.

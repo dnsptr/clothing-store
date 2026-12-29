@@ -57,6 +57,19 @@ describe("Verified registration with the native Medusa customer and auth modules
       key = publishable.token;
     });
 
+    it("throttles repeated password attempts across case changes without storing the address", async () => {
+      const email = "throttle@example.test";
+      for (let i = 0; i < 12; i++) expect((await login(email)).status).toBe(401);
+      const denied = await login(email.toUpperCase());
+      expect(denied.status).toBe(429);
+      expect(Number(denied.headers["retry-after"])).toBeGreaterThan(0);
+      const db = getContainer().resolve(ContainerRegistrationKeys.PG_CONNECTION);
+      const rows = await db("account_email_rate").whereLike("id", "login:%");
+      expect(JSON.stringify(rows)).not.toContain(email);
+      await db("account_email_rate").whereLike("id", "login:%").update({ expires_at: new Date(0) });
+      expect((await login(email)).status).toBe(401);
+    });
+
     it("verifies the deployment bridge without generating a code", async () => {
       const probe = (token: string) => api.get(requestPath, {
         headers: { "x-publishable-api-key": key, authorization: `Bearer ${token}`, "x-account-client-ip": "127.0.0.1" },
@@ -259,6 +272,14 @@ describe("Verified registration with the native Medusa customer and auth modules
       const signedIn = await post("/auth/user/emailpass", { email, password });
       expect(signedIn.status).toBe(200);
       expect(claims(signedIn.data.token)).toMatchObject({ actor_type: "user", actor_id: staff.id });
+      const previousPolicy = process.env.STAFF_REQUIRE_MFA;
+      try {
+        process.env.STAFF_REQUIRE_MFA = "true";
+        expect((await get("/admin/users/me", signedIn.data.token)).status).toBe(403);
+      } finally {
+        if (previousPolicy === undefined) delete process.env.STAFF_REQUIRE_MFA;
+        else process.env.STAFF_REQUIRE_MFA = previousPolicy;
+      }
       expect((await post("/auth/token/refresh", {}, `Bearer ${signedIn.data.token}`)).status).toBe(200);
       expect(codeSender).not.toHaveBeenCalled();
     });

@@ -31,6 +31,7 @@ import { requireUnchangedPaymentCart } from "./store/payment-cart-guard";
 import { requireOnecSaleableAddition, requireOnecSaleableIncrease, requireOnecSaleablePayment } from "./store/onec-sale-guard";
 import { accountEmailErrorHandler, rejectNativeCustomerRegistration } from "./store/account-email/http";
 import { rejectRevokedCustomerSession } from "./store/account-email/session";
+import { requireStaffMfa, throttleLogin } from "./access-policy";
 import { actions as returnActions } from "../lib/return-case";
 
 const readRefund = authorize([
@@ -69,6 +70,8 @@ const requirePaidPickup: typeof requirePaidOrderForFulfillment = async (req, res
 export default defineMiddlewares({
   errorHandler: accountEmailErrorHandler,
   routes: [
+    { matcher: "/auth/:actor_type/emailpass", methods: ["POST"], middlewares: [throttleLogin] },
+    { matcher: "/admin/*", middlewares: [requireStaffMfa] },
     { matcher: "/store/*", middlewares: [rejectRevokedCustomerSession] },
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [rejectRevokedCustomerSession] },
     { matcher: "/auth/session", methods: ["POST"], middlewares: [rejectRevokedCustomerSession] },
